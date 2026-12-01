@@ -10,7 +10,6 @@ VIRT_AGENT_UBSE_PLUGIN = "virt_agent"
 RMRS_UBSE_PLUGIN = "mempooling"
 RMRS_UBTURBO_PLUGIN = "rmrs"
 UBSE_CLUSTER_IP_LIST = "cluster.ipList"
-UBSE_CLUSTER_IP_LIST_2_NODE = "192.168.100.100-192.168.100.101"
 
 
 
@@ -29,15 +28,15 @@ def container_common_hook(resource_config: dict):
             nodes_list.append(host_info)
     basic.logger.info("rmrs-容器超分测试执行开始")
     basic.logger.info("Hook_Container_Overcommit、打开ubse对应配置")
+    node_ips = sorted([node.ip for node in nodes_list])
+    ip_list_value = f"{node_ips[0]}-{node_ips[-1]}"
+    basic.logger.info(f"节点IP列表: {node_ips}, cluster.ipList={ip_list_value}")
     for node in nodes_list:
         system.update_conf_file(node, UBSE_PLUGIN_ADMISSION_PATH, VIRT_AGENT_UBSE_PLUGIN, mode="uncomment")
         system.update_conf_file(node, UBSE_PLUGIN_ADMISSION_PATH, RMRS_UBSE_PLUGIN, mode="uncomment")
         system.update_conf_file(node, UBTURBO_PLUGIN_ADMISSION_PATH, RMRS_UBTURBO_PLUGIN, mode="uncomment")
-        if len(nodes_list) == 2:
-            system.update_conf_file(node, UBSE_CONF_PATH, UBSE_CLUSTER_IP_LIST,
-                                    UBSE_CLUSTER_IP_LIST_2_NODE, mode="set")
-        if len(nodes_list) == 4:
-            system.update_conf_file(node, UBSE_CONF_PATH, UBSE_CLUSTER_IP_LIST, mode="uncomment")
+        system.update_conf_file(node, UBSE_CONF_PATH, UBSE_CLUSTER_IP_LIST,
+                                ip_list_value, mode="set")
         os_turbo.reset_osturbo(node)
     rack_manager.restart_cluster_scbus(nodes_list, sync=False)
 
