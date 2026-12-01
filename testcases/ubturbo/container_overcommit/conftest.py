@@ -35,8 +35,7 @@ def container_common_hook(resource_config: dict):
         system.update_conf_file(node, UBSE_PLUGIN_ADMISSION_PATH, VIRT_AGENT_UBSE_PLUGIN, mode="uncomment")
         system.update_conf_file(node, UBSE_PLUGIN_ADMISSION_PATH, RMRS_UBSE_PLUGIN, mode="uncomment")
         system.update_conf_file(node, UBTURBO_PLUGIN_ADMISSION_PATH, RMRS_UBTURBO_PLUGIN, mode="uncomment")
-        system.update_conf_file(node, UBSE_CONF_PATH, UBSE_CLUSTER_IP_LIST,
-                                ip_list_value, mode="set")
+        system.update_conf_file(node, UBSE_CONF_PATH, UBSE_CLUSTER_IP_LIST, ip_list_value, mode="set")
         os_turbo.reset_osturbo(node)
     rack_manager.restart_cluster_scbus(nodes_list, sync=False)
 
