@@ -12,7 +12,7 @@ import os
 import re
 import tempfile
 import time
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, Iterable, List, Tuple
 
 import paramiko
 import pytest
@@ -124,8 +124,11 @@ class PvmBaseCase(TestCase):
         _probe_l1_logged_in 命令探测。
         """
         self.vm_ssh = get_new_sshconnect(self.node)
-        self.vm_ssh.run({'command': [f'virsh console {self.L1_VM_NAME}'], 'timeout': 60,
-                         'waitstr': 'Escape character', 'returnCode': False})
+        # --force：强制接管 console（踢掉上个用例残留的会话），否则会报
+        # "Active console session exists" 而附着失败
+        self.vm_ssh.run({'command': [f'virsh console --force {self.L1_VM_NAME}'],
+                         'timeout': 60, 'waitstr': 'Escape character',
+                         'returnCode': False})
         # 回车唤醒 console（本次回显形态不作任何判定）
         self.vm_ssh.run({'command': ['\r'], 'timeout': 30, 'waitstr': r'login:|[>#]',
                          'returnCode': False, 'raise_exception_if_timeout': False})
@@ -143,7 +146,7 @@ class PvmBaseCase(TestCase):
             if rc == 0 and self.L1_HOSTNAME not in (out or ''):
                 self.logWarn(f"当前仍在宿主机 shell（hostname={out.strip()}），"
                              f"重新附着 {self.L1_VM_NAME} console")
-                self.vm_ssh.run({'command': [f'virsh console {self.L1_VM_NAME}'],
+                self.vm_ssh.run({'command': [f'virsh console --force {self.L1_VM_NAME}'],
                                  'timeout': 60, 'waitstr': 'Escape character',
                                  'returnCode': False, 'raise_exception_if_timeout': False})
                 self.vm_ssh.send('\r', timeout=10)
@@ -174,14 +177,24 @@ class PvmBaseCase(TestCase):
         virsh console 是域级互斥资源：libvirt 只允许一个 console 客户端。
         若用例结束时不释放（既不退出 virsh console 也不断开 SSH），
         下一个用例的 enter_l1_vm 会报 "Active console session exists"
-        而无法附着。处理：Ctrl+]（\\x1d）退出 virsh console 回到宿主机
-        shell，再关闭 SSH 连接。任一步失败仅告警，不影响 teardown 其余清理。
+        而无法附着。处理：Ctrl+]（\x1d）退出 virsh console 回到宿主机
+        shell，用 hostname 探测确认已退出（未退出补发一次 Ctrl+]），
+        再关闭 SSH 连接。任一步失败仅告警，不影响 teardown 其余清理；
+        即使未退干净，enter_l1_vm 的 virsh console --force 也会强制接管。
         """
         if not self.vm_ssh:
             return
         try:
-            self.vm_ssh.send('\x1d', timeout=10)
-            self.vm_ssh.send('\r', timeout=10)
+            for _ in range(2):
+                self.vm_ssh.send('\x1d', timeout=10)
+                self.vm_ssh.send('\r', timeout=10)
+                res = self.vm_ssh.run({'command': [self.PROBE_CMD],
+                                       'timeout': 10, 'returnCode': False,
+                                       'raise_exception_if_timeout': False})
+                out = (res.get('stdout') or '')
+                if self.L1_HOSTNAME not in out:
+                    break  # 输出不含 L1 hostname，说明已回到宿主机 shell
+                self.logWarn(f"{self.L1_VM_NAME} console 未退出，补发 Ctrl+]")
             if self.vm_ssh.channel:
                 self.vm_ssh.close()
                 self.logInfo(f"{self.L1_VM_NAME} console 会话已释放")
@@ -487,6 +500,262 @@ class PvmBaseCase(TestCase):
             time.sleep(1)
         self.assertTrue(gone, f"L2 实例 {instance} 的 VMM 强杀后仍未退出")
         self.logInfo(f"L2 实例 {instance} 的 VMM 已被强杀（模拟崩溃）")
+
+    # ===== L2 安卓沙箱镜像模板（由 Kbox/redroid 部署脚本管理）=====
+    ANDROID_DEPLOY_DIR = "/home/Kbox-patches/deploy"  # redroid_operation.sh 所在目录
+    ANDROID_TPL_PREFIX = "pvm-android-tpl-"           # 目标模板别名前缀（别名带时间戳后缀）
+    ANDROID_CONFIG = "./redroid_config_latest.conf"   # sandbox-create 使用的配置文件
+    ANDROID_ADB_PORT = 5555                           # redroid 沙箱 adb 监听端口
+
+    def get_latest_android_template(self) -> str:
+        """在 L1 内查询 template-list，返回最新的安卓沙箱镜像模板别名。
+
+        返回形如 pvm-android-tpl-20261112141906，
+        按别名中的时间戳取最新一版；取不到（查询失败或无 READY 模板）返回 ''，
+        是否报错由调用方判断。
+        """
+        rc, out = self.console_exec(
+            f'cd {self.ANDROID_DEPLOY_DIR} && bash redroid_operation.sh template-list')
+
+        # 只认 READY 且别名带时间戳的 pvm-android-tpl-*，按时间戳取最新
+        tpl_pat = re.compile(
+            r'^\s*(tpl-[0-9a-f]+)\s+(?:' + re.escape(self.ANDROID_TPL_PREFIX) +
+            r'(\d{14}))\s+READY\b', re.M)
+        matches = tpl_pat.findall(out or '')
+        if not matches:
+            self.logWarn(f"template-list 未取到 {self.ANDROID_TPL_PREFIX}* 的 READY 模板"
+                         f"（rc={rc}）:\n{out}")
+            return ''
+
+        _, ts = max(matches, key=lambda m: m[1])
+        alias = f"{self.ANDROID_TPL_PREFIX}{ts}"
+        self.logInfo(f"选用最新安卓镜像模板: {alias}")
+        return alias
+
+    def create_android_sandbox(self, alias: str, timeout: int = 600) -> Tuple[int, str]:
+        """在 L1 内创建安卓沙箱，返回 (rc, 输出)，是否成功由调用方判断。
+
+        等价于在 L1 手工执行：
+            cd /home/Kbox-patches/deploy
+            export CONFIG=./redroid_config_latest.conf
+            bash redroid_operation.sh sandbox-create --alias <alias> --config "$CONFIG"
+        """
+        return self.console_exec(
+            f'cd {self.ANDROID_DEPLOY_DIR} && '
+            f'export CONFIG={self.ANDROID_CONFIG} && '
+            f'bash redroid_operation.sh sandbox-create '
+            f'--alias {alias} --config "$CONFIG"',
+            timeout)
+
+    def android_sandbox_list(self, timeout: int = 120) -> List[Tuple[str, str, str]]:
+        """查询沙箱列表（sandbox-list --with-ip），返回 [(sandbox_id, status, ip), ...]。
+
+        列表按创建时间从旧到新排列；无沙箱时返回空列表。
+        查询失败（rc≠0）直接断言失败：android_sandbox_gone() 等下游判断依赖
+        查询真实成功，此处静默返回空列表会造成"已删除"误判。
+        """
+        rc, out = self.console_exec(
+            f'cd {self.ANDROID_DEPLOY_DIR} && '
+            f'bash redroid_operation.sh sandbox-list --with-ip', timeout)
+        self.assertEqual(rc, 0, f"sandbox-list 查询失败 rc={rc}: {out[-300:]}")
+        # 行格式: No. sandbox_id status create_at(日期 时间) sandbox_ip
+        # IP 列用 \S+ 宽松匹配：中间态沙箱的 IP 列可能是 '-' 占位，
+        # 若严格要求 IPv4 会静默丢行，导致 android_sandbox_gone 误判"已删除"
+        return re.findall(
+            r'^\s*\d+\s+([0-9a-f]{16,})\s+(\S+)\s+'
+            r'\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s+(\S+)\s*$',
+            out or '', re.M)
+
+    def get_android_sandbox(self, status: str = "running") -> Tuple[str, str]:
+        """取指定状态的最新一个沙箱，返回 (sandbox_id, sandbox_ip)，取不到返回 ('', '')。"""
+        return self.get_new_android_sandbox(known_ids=(), status=status)
+
+    def android_sandbox_status(self, sandbox_id: str) -> str:
+        """查询沙箱状态（sandbox-info 的 STATUS 字段），取不到返回 ''。"""
+        rc, out = self.console_exec(
+            f'cd {self.ANDROID_DEPLOY_DIR} && '
+            f'bash redroid_operation.sh sandbox-info "{sandbox_id}" '
+            f'| grep -E "^STATUS"', timeout=30)
+        m = re.search(r'STATUS\s+(\S+)', out or '')
+        return m.group(1) if m else ''
+
+    def android_sandbox_pause(self, sandbox_id: str, poll_timeout: int = 60) -> None:
+        """暂停沙箱，并轮询确认进入 paused（脚本受理后可能短暂处于 pausing）。"""
+        rc, out = self.console_exec(
+            f'cd {self.ANDROID_DEPLOY_DIR} && '
+            f'bash redroid_operation.sh sandbox-pause "{sandbox_id}"', timeout=120)
+        self.assertEqual(rc, 0, f"sandbox-pause 失败 rc={rc}: {out[-300:]}")
+        deadline, status = time.time() + poll_timeout, ''
+        while time.time() < deadline:
+            status = self.android_sandbox_status(sandbox_id)
+            if status == 'paused':
+                self.logInfo(f"沙箱 {sandbox_id} 已暂停（paused）")
+                return
+            time.sleep(2)
+        self.assertEqual(status, 'paused',
+                         f"沙箱 {sandbox_id} {poll_timeout}s 内未进入 paused（当前: {status}）")
+
+    def android_sandbox_resume(self, sandbox_id: str, poll_timeout: int = 60) -> None:
+        """唤醒沙箱（sandbox-connect，paused 状态自动唤醒），轮询确认 running。"""
+        rc, out = self.console_exec(
+            f'cd {self.ANDROID_DEPLOY_DIR} && '
+            f'bash redroid_operation.sh sandbox-connect "{sandbox_id}"', timeout=120)
+        self.assertEqual(rc, 0, f"sandbox-connect 失败 rc={rc}: {out[-300:]}")
+        deadline, status = time.time() + poll_timeout, ''
+        while time.time() < deadline:
+            status = self.android_sandbox_status(sandbox_id)
+            if status == 'running':
+                self.logInfo(f"沙箱 {sandbox_id} 已唤醒（running）")
+                return
+            time.sleep(2)
+        self.assertEqual(status, 'running',
+                         f"沙箱 {sandbox_id} {poll_timeout}s 内未恢复 running（当前: {status}）")
+
+    def android_sandbox_destroy(self, sandbox_id: str, timeout: int = 120) -> Tuple[int, str]:
+        """销毁沙箱，返回 (rc, 输出)，是否成功由调用方判断。"""
+        return self.console_exec(
+            f'cd {self.ANDROID_DEPLOY_DIR} && '
+            f'bash redroid_operation.sh sandbox-destroy "{sandbox_id}"', timeout)
+
+    def android_sandbox_gone(self, sandbox_id: str) -> bool:
+        """查询沙箱是否已不在列表中（仍在则返回 False）。"""
+        return not any(r[0] == sandbox_id for r in self.android_sandbox_list())
+
+    def get_new_android_sandbox(self, known_ids: Iterable[str] = (),
+                                status: str = "running",
+                                timeout: int = 0) -> Tuple[str, str]:
+        """取排除已知沙箱后最新一个指定状态的沙箱，返回 (sandbox_id, ip)，取不到返回 ('', '')。
+
+        多沙箱场景：创建新沙箱后把已有沙箱 ID 传入 known_ids，返回的即新创建的沙箱。
+        单沙箱场景可直接用 get_android_sandbox()。
+        timeout > 0 时轮询等待沙箱出现（创建为异步受理，落列表/进入 running 有延迟）。
+        """
+        known = tuple(known_ids or ())  # 固化，避免 Iterable（生成器）被二次消费
+        deadline = time.time() + timeout if timeout > 0 else None
+        while True:
+            rows = [r for r in self.android_sandbox_list()
+                    if r[1] == status and r[0] not in known]
+            if rows:
+                sandbox_id, _, ip = rows[-1]  # 列表旧→新排列，取最新
+                self.logInfo(f"取到沙箱 {sandbox_id}（status={status}, ip={ip}）")
+                return sandbox_id, ip
+            if deadline is None or time.time() >= deadline:
+                self.logWarn(f"sandbox-list 中无 status={status} 的新沙箱（排除 {list(known)}）")
+                return '', ''
+            time.sleep(3)
+
+    def android_wait_boot(self, sandbox_ip: str, timeout: int = 180) -> None:
+        """adb 连接沙箱并轮询 sys.boot_completed=1，确认 Android 启动完成。"""
+        self.console_exec(
+            f'adb connect {sandbox_ip}:{self.ANDROID_ADB_PORT}', timeout=30)
+        deadline, boot = time.time() + timeout, ''
+        while time.time() < deadline:
+            _, out = self.console_exec(
+                f'adb -s {sandbox_ip}:{self.ANDROID_ADB_PORT} '
+                f'shell getprop sys.boot_completed', timeout=20)
+            lines = (out or '').splitlines()
+            boot = next((ln.strip() for ln in lines if ln.strip() == '1'), '')
+            if boot == '1':
+                self.logInfo(f"沙箱 {sandbox_ip} Android 启动完成（sys.boot_completed=1）")
+                return
+            time.sleep(3)
+        self.assertEqual(boot, '1',
+                         f"沙箱 {sandbox_ip} {timeout}s 内 Android 未启动完成"
+                         f"（sys.boot_completed={boot!r}）")
+
+    def android_guest_time(self, sandbox_ip: str) -> int:
+        """读取 guest 的 epoch 秒时间（date +%s），读取失败返回 -1。"""
+        _, out = self.console_exec(
+            f'adb -s {sandbox_ip}:{self.ANDROID_ADB_PORT} shell "date +%s"', timeout=20)
+        val = next((ln.strip() for ln in (out or '').splitlines()
+                    if ln.strip().isdigit()), '')
+        return int(val) if val else -1
+
+    # ===== 安卓沙箱快照（snapshot-* 命令）=====
+
+    def android_snapshot_create(self, sandbox_id: str, name: str,
+                                timeout: int = 180) -> str:
+        """为运行中的沙箱创建快照，返回快照 ID（snap-xxx），失败返回 ''。"""
+        rc, out = self.console_exec(
+            f'cd {self.ANDROID_DEPLOY_DIR} && '
+            f'bash redroid_operation.sh snapshot-create "{sandbox_id}" --name {name}',
+            timeout)
+        m = re.search(r'SNAPSHOT_ID=(snap-[0-9a-f]+)', out or '')
+        if rc != 0 or not m:
+            self.logWarn(f"snapshot-create 失败 rc={rc}: {out[-300:]}")
+            return ''
+        self.logInfo(f"快照 {name} 创建成功: {m.group(1)}")
+        return m.group(1)
+
+    def android_snapshot_list(self) -> List[str]:
+        """查询快照列表（snapshot-list），返回快照 ID 列表。"""
+        rc, out = self.console_exec(
+            f'cd {self.ANDROID_DEPLOY_DIR} && bash redroid_operation.sh snapshot-list')
+        self.assertEqual(rc, 0, f"snapshot-list 查询失败 rc={rc}: {out[-300:]}")
+        return re.findall(r'snap-[0-9a-f]+', out or '')
+
+    def android_snapshot_rollback(self, sandbox_id: str, snapshot_id: str,
+                                  poll_timeout: int = 90) -> None:
+        """原地回滚沙箱到指定快照（受理后异步恢复），等待回滚生效并回到 running。
+
+        回滚是原地恢复：沙箱 ID 不变，内存和文件系统一起回到快照时刻。
+        回滚前状态本就是 running 且恢复为异步执行，因此分两段轮询：
+        先等状态离开 running（回滚已开始；若回滚在首次查询前就完成则此段超时跳过），
+        再等状态回到 running（回滚已生效）。
+        恢复后旧的 adb TCP 连接失效，此处统一 adb disconnect，由调用方
+        随后 android_wait_boot 重新连接。
+        """
+        rc, out = self.console_exec(
+            f'cd {self.ANDROID_DEPLOY_DIR} && '
+            f'bash redroid_operation.sh sandbox-rollback "{sandbox_id}" {snapshot_id}',
+            timeout=120)
+        self.assertEqual(rc, 0, f"sandbox-rollback 失败 rc={rc}: {out[-300:]}")
+        status = ''
+        # 第一段：等回滚开始（状态离开 running）
+        first_deadline = time.time() + min(poll_timeout, 20)
+        left_running = False
+        while time.time() < first_deadline:
+            status = self.android_sandbox_status(sandbox_id)
+            if status and status != 'running':
+                left_running = True
+                break
+            time.sleep(2)
+        if left_running:
+            # 第二段：等恢复 running
+            deadline = time.time() + poll_timeout
+            while time.time() < deadline:
+                status = self.android_sandbox_status(sandbox_id)
+                if status == 'running':
+                    break
+                time.sleep(2)
+        self.assertEqual(status, 'running',
+                         f"回滚后沙箱 {sandbox_id} 未恢复 running"
+                         f"（当前: {status}）")
+        self.console_exec('adb disconnect', timeout=15)
+
+    def android_snapshot_delete(self, snapshot_id: str, timeout: int = 60) -> None:
+        """删除快照，断言成功。删除前应确认无沙箱仍基于该快照运行。"""
+        rc, out = self.console_exec(
+            f'cd {self.ANDROID_DEPLOY_DIR} && '
+            f'bash redroid_operation.sh snapshot-delete {snapshot_id}', timeout)
+        self.assertEqual(rc, 0, f"snapshot-delete {snapshot_id} 失败 rc={rc}: {out[-300:]}")
+        self.logInfo(f"快照 {snapshot_id} 已删除")
+
+    def android_sandbox_create_from_snapshot(self, snapshot_id: str,
+                                             timeout: int = 600) -> Tuple[int, str]:
+        """从快照派生新沙箱（源沙箱不受影响），返回 (rc, 输出)。
+
+        等价于在 L1 手工执行：
+            cd /home/Kbox-patches/deploy
+            export CONFIG=./redroid_config_latest.conf
+            bash redroid_operation.sh sandbox-create --snapshot <snap-id> --config "$CONFIG"
+        """
+        return self.console_exec(
+            f'cd {self.ANDROID_DEPLOY_DIR} && '
+            f'export CONFIG={self.ANDROID_CONFIG} && '
+            f'bash redroid_operation.sh sandbox-create '
+            f'--snapshot {snapshot_id} --config "$CONFIG"',
+            timeout)
 
 
 @pytest.fixture(autouse=True)
