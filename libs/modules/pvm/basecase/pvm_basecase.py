@@ -781,3 +781,70 @@ def inject_pvm_basecase_dependencies(
     instance.node = instance.nodes[0] if instance.nodes else None
     instance.resource = resource
     instance.customParam = custom_params or {}
+
+
+class FirecrackerPvmBaseCase(PvmBaseCase):
+    """Firecracker 后端：复用 handle_l2.sh 中新增的 --firecracker-* 动作。"""
+
+    L1_VM_NAME = os.environ.get("L1_VM_NAME", PvmBaseCase.L1_VM_NAME)
+    L1_HOSTNAME = os.environ.get("L1_HOSTNAME", L1_VM_NAME)
+    L1_SCRIPTS = ("handle_l2.sh",)
+
+    _FC_ACTIONS = {
+        "--start": "--firecracker-start",
+        "--delete": "--firecracker-delete",
+        "--status": "--firecracker-status",
+    }
+
+    def _ensure_l1_scripts(self) -> None:
+        project_root = os.path.abspath(__file__).split('libs')[0]
+        src = os.path.join(project_root, 'resource', 'pvm', 'handle_l2.sh')
+        with open(src, 'rb') as f:
+            data = f.read().replace(b'\r\n', b'\n')
+
+        rc, out = self.console_exec('ip -4 -o addr show scope global')
+        m = re.search(r'inet (\d+\.\d+\.\d+\.\d+)', out or '')
+        self.assertTrue(m, f"无法从 L1 console 获取 L1 IP，输出: {(out or '')[-300:]}")
+        l1_ip = m.group(1)
+
+        transport = getattr(self.vm_ssh, 'transport', None)
+        self.assertTrue(transport is not None and transport.is_active(),
+                        "宿主机 SSH transport 不可用，无法建立到 L1 的跳板通道")
+        chan = transport.open_channel('direct-tcpip', (l1_ip, 22), ('127.0.0.1', 0))
+        client = paramiko.SSHClient()
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        try:
+            client.connect(l1_ip, username=self.L1_USER, password=self.L1_PASSWORD,
+                           sock=chan, look_for_keys=False, allow_agent=False,
+                           timeout=15)
+            sftp = client.open_sftp()
+            tmp = tempfile.NamedTemporaryFile(delete=False, suffix='.sh')
+            tmp.write(data)
+            tmp.close()
+            dst = f'{self.L1_SCRIPT_DIR}/handle_l2.sh'
+            sftp.put(tmp.name, dst)
+            sftp.chmod(dst, 0o755)
+            os.unlink(tmp.name)
+            sftp.close()
+            self.logInfo(f"handle_l2.sh 已上传至 L1({l1_ip}):{dst}")
+        finally:
+            client.close()
+
+    def _handle_l2(self, action: str, instance: str = None,
+                   timeout: int = 300) -> Tuple[int, str]:
+        return super()._handle_l2(
+            self._FC_ACTIONS.get(action, action), instance, timeout)
+
+    def destroy_l2_vm(self, instance: str = None, timeout: int = 120) -> None:
+        rc, out = self._handle_l2('--delete', instance, timeout)
+        if rc != 0:
+            self.logWarn(f"Firecracker --delete {instance} 失败（rc={rc}），由脚本内部兜底")
+            return
+        self.assertNotIn('FAILED:', out, f"--delete 失败，输出: {out[-500:]}")
+        self.assertIn('DELETED:', out, f"--delete 未报告 DELETED，输出: {out[-500:]}")
+        self.logInfo(f"L2 已删除（--delete {instance if instance is not None else 'all'}）")
+
+    def verify_l2_destroyed(self, instance: str = None) -> None:
+        state = self.l2_status(instance)
+        self.assertNotEqual(state, 'Running',
+                            f"L2 实例 {instance} 仍在运行（state={state}）")

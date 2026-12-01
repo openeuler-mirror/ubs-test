@@ -55,6 +55,92 @@ wait_ssh() {  # wait SSH ready on $L2_IP, max 60s
     return 1
 }
 
+# ===== Firecracker actions (new; original functions unchanged) =====
+FIRECRACKER_DIR=${FIRECRACKER_DIR:-/root/fc}
+FIRECRACKER_BIN=${FIRECRACKER_BIN:-$FIRECRACKER_DIR/fcbin}
+FC_KERNEL=${FIRECRACKER_KERNEL:-/root/l2-kernel/arch/arm64/boot/Image}
+FC_INITRD=${FIRECRACKER_INITRD:-$FIRECRACKER_DIR/ir8.cpio.gz}
+FC_DRIVE=${FIRECRACKER_DRIVE:-/root/tools.img}
+
+fc_resolve() {
+  local a="$1"
+  if [[ "$a" =~ ^192\.168\.249\.([0-9]+)$ ]]; then echo $(( BASH_REMATCH[1] - 2 ))
+  elif [[ "$a" =~ ^[0-9]+$ ]]; then echo "$a"
+  else echo ""; fi
+}
+
+fc_prep_net() {
+  local n=$1
+  ip link show br-l2 >/dev/null 2>&1 || { ip link add br-l2 type bridge; ip addr add 192.168.249.1/24 dev br-l2; ip link set br-l2 up; }
+  ip neigh flush dev br-l2 2>/dev/null || true
+  ip link del tap$n 2>/dev/null || true
+  ip tuntap add tap$n mode tap && ip link set tap$n master br-l2 && ip link set tap$n up
+}
+
+fc_write_cfg() {
+  local n=$1 ip=$2
+  python3 - "$n" "$ip" "$FC_KERNEL" "$FC_INITRD" "$FC_DRIVE" > "$FIRECRACKER_DIR/vm-$n.json" <<'PY'
+import json,sys
+n,ip,kernel,initrd,drive=sys.argv[1:6]
+cfg={"boot-source":{"kernel_image_path":kernel,"initrd_path":initrd,
+     "boot_args":"console=ttyS0 keep_bootcon panic=1 rdinit=/init l2ip=%s"%ip},
+     "drives":[{"drive_id":"tools%s"%n,"path_on_host":drive,"is_root_device":False,"is_read_only":True}],
+     "machine-config":{"vcpu_count":2,"mem_size_mib":4096,"smt":False},
+     "network-interfaces":[{"iface_id":"eth0","guest_mac":"52:54:00:12:34:%02x"%int(n),"host_dev_name":"tap%s"%n}]}
+json.dump(cfg,sys.stdout)
+PY
+}
+
+fc_kill_one() {
+  local n=$1
+  if [ -f $FIRECRACKER_DIR/firecracker-$n.pid ]; then
+    kill -9 $(cat $FIRECRACKER_DIR/firecracker-$n.pid) 2>/dev/null || true
+    for i in $(seq 1 20); do kill -0 $(cat $FIRECRACKER_DIR/firecracker-$n.pid) 2>/dev/null || break; sleep 0.2; done
+  fi
+  rm -f $FIRECRACKER_DIR/firecracker-$n.sock $FIRECRACKER_DIR/firecracker-$n.pid $FIRECRACKER_DIR/firecracker-$n.state $FIRECRACKER_DIR/firecracker-$n-run.sh
+  ip link del tap$n 2>/dev/null || true
+}
+
+fc_ensure_kvm_pvm() {
+  insmod /root/pvm/arch/arm64/kvm/kvm-pvm.ko 2>/dev/null || true
+  lsmod | grep -q kvm_pvm
+}
+
+fc_start_one() {
+  local n=$1 ip="192.168.249.$(( $1 + 2 ))" sock=$FIRECRACKER_DIR/firecracker-$n.sock cfg=$FIRECRACKER_DIR/vm-$n.json run=$FIRECRACKER_DIR/firecracker-$n-run.sh log=$FIRECRACKER_DIR/firecracker-$n.log
+  L2_IP=$ip
+  fc_prep_net $n; fc_write_cfg $n $ip
+  [ -f $FIRECRACKER_DIR/firecracker-$n.pid ] && kill -9 $(cat $FIRECRACKER_DIR/firecracker-$n.pid) 2>/dev/null || true
+  pkill -9 -f "api-sock $sock" 2>/dev/null || true
+  rm -f $sock $FIRECRACKER_DIR/firecracker-$n.pid $FIRECRACKER_DIR/firecracker-$n.state
+  printf '#!/bin/sh\nexec %s --api-sock %s --config-file %s\n' "$FIRECRACKER_BIN" "$sock" "$cfg" > $run
+  chmod +x $run
+  nohup sh $run > $log 2>&1 < /dev/null &
+  echo $! > $FIRECRACKER_DIR/firecracker-$n.pid
+  wait_ssh
+}
+
+firecracker_start() {
+  local n; n=$(fc_resolve "$1"); n=${n:-0}
+  fc_ensure_kvm_pvm || { echo "FAILED: kvm_pvm_module"; return 1; }
+  fc_start_one $n || { echo "FAILED: boot_timeout"; return 1; }
+  echo "SUCCESS: $L2_IP"
+}
+
+firecracker_delete() {
+  local n; n=$(fc_resolve "$1"); [ -z "$n" ] && { echo "FAILED: invalid_argument"; return 1; }
+  fc_kill_one $n; echo "DELETED: firecracker$n"
+}
+
+firecracker_status() {
+  local n; n=$(fc_resolve "$1"); n=${n:-0}
+  if [ -f $FIRECRACKER_DIR/firecracker-$n.pid ] && kill -0 $(cat $FIRECRACKER_DIR/firecracker-$n.pid) 2>/dev/null; then
+    echo "state=Running"
+  else
+    echo "state=absent"
+  fi
+}
+
 # ── --delete (supports no-arg = all) ───────────────────────
 if [ "$CMD" = "--delete" ]; then
     if [ -z "$N" ]; then
@@ -214,5 +300,11 @@ PYEOF
     wait_ssh && echo "SUCCESS: $L2_IP" || { echo "FAILED: ssh_not_ready (console: screen $PTY)"; exit 1; }
     ;;
 
+--firecracker-start)
+    set +e; firecracker_start "$ARG"; exit $? ;;
+--firecracker-delete)
+    set +e; firecracker_delete "$ARG"; exit $? ;;
+--firecracker-status)
+    set +e; firecracker_status "$ARG"; exit $? ;;
 *) echo "FAILED: unknown_command"; exit 1 ;;
 esac
