@@ -11,9 +11,11 @@ MEM_POOLING_OBMM_SIZE_PER_NUMA = 8
 UBSE_PLUGIN_ADMISSION_PATH = "/etc/ubse/ubse_plugin_admission.conf"
 UBTURBO_PLUGIN_ADMISSION_PATH = "/opt/ubturbo/conf/ubturbo_plugin_admission.conf"
 UBSE_RMRS_PLUGIN_CONF_PATH = "/etc/ubse/plugins/plugin_mempooling.conf"
+UBSE_CONF_PATH = "/etc/ubse/ubse.conf"
 VIRT_AGENT_UBSE_PLUGIN = "virt_agent"
 RMRS_UBSE_PLUGIN = "mempooling"
 RMRS_UBTURBO_PLUGIN = "rmrs"
+UBSE_CLUSTER_IP_LIST = "cluster.ipList"
 
 
 @pytest.fixture(scope="package", autouse=True)
@@ -46,11 +48,15 @@ def mempooling_common_hook(resource_config: dict):
         hook_mem_pooling.refill_obmm_mempool(node_list=nodes_list, size=total_obmm_mempool_size)
 
     basecase_executor.logStep("Hook_Mem_Pooling、打开ubse对应配置")
+    node_ips = sorted([node.localIP for node in nodes_list])
+    ip_list_value = f"{node_ips[0]}-{node_ips[-1]}"
+    basic.logger.info(f"节点IP列表：{node_ips}, cluster.ipList={ip_list_value}")
     for node in nodes_list:
         system.update_conf_file(node, UBSE_PLUGIN_ADMISSION_PATH, VIRT_AGENT_UBSE_PLUGIN, mode="uncomment")
         system.update_conf_file(node, UBSE_PLUGIN_ADMISSION_PATH, RMRS_UBSE_PLUGIN, mode="uncomment")
         system.update_conf_file(node, UBTURBO_PLUGIN_ADMISSION_PATH, RMRS_UBTURBO_PLUGIN, mode="uncomment")
         system.update_conf_file(node, UBSE_RMRS_PLUGIN_CONF_PATH, "rmrs.ipc.timeout","300", mode="set")
+        system.update_conf_file(node, UBSE_CONF_PATH, UBSE_CLUSTER_IP_LIST, ip_list_value, mode="set")
         os_turbo.reset_osturbo(node)
     rack_manager.restart_cluster_scbus(nodes_list, sync=False)
     rack_manager.wait_master_consistent(node_list=nodes_list)
