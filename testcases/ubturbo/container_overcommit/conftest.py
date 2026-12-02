@@ -28,7 +28,7 @@ def container_common_hook(resource_config: dict):
             nodes_list.append(host_info)
     basic.logger.info("rmrs-容器超分测试执行开始")
     basic.logger.info("Hook_Container_Overcommit、打开ubse对应配置")
-    node_ips = sorted([node.ip for node in nodes_list])
+    node_ips = sorted([node.localIP for node in nodes_list])
     ip_list_value = f"{node_ips[0]}-{node_ips[-1]}"
     basic.logger.info(f"节点IP列表: {node_ips}, cluster.ipList={ip_list_value}")
     for node in nodes_list:
