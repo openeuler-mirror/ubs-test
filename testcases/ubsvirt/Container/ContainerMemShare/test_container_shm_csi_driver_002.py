@@ -84,6 +84,8 @@ class TestContainerShmCsiDriver002(KubernetesBaseCase):
         self.logStep("P2.K8s/RackManager、ubmsd功能正常无异常，完成容器内存共享需要的环境部署工作")
         pod_list = self.get_pod_list_by_name("shm-csi-driver")
         self.assertGreaterEqual(len(pod_list), 2, "pod数不大于等于2")
+        wait_success = self.wait_for_pods_ready("shm-csi-driver")
+        self.assertTrue(wait_success, "pod未就绪")
 
         self.logStep("P3.在master节点配置CDR.yaml文件，拉起CDR服务")
         self.logInfo("自动化部署CRD已经在了")

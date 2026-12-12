@@ -180,6 +180,62 @@ class KubernetesBaseCase(UBSVirtBaseCase):
 
         return matched_pods
 
+    def wait_for_pods_ready(self, pod_pattern, namespace="kube-system", timeout=60):
+        """
+        搜索匹配的 Pod 并等待它们全部 Ready
+
+        参数说明：
+            param pod_pattern: Pod 名称
+            param namespace: 命名空间
+            param timeout: 等待时间
+
+        返回值说明：
+            bool: 是否成功
+        """
+        start_time = time.time()
+        while time.time() - start_time < timeout:
+            # 1. 先获取当前匹配的所有 Pod 名字
+            matched_pods = self.get_pod_list_by_name(pod_pattern, namespace)
+
+            if not matched_pods:
+                time.sleep(2)
+                continue
+            # 2. 检查这些 Pod 是否全部 Ready
+            all_ok = True
+            for p_name in matched_pods:
+                if not self.is_pod_ready(p_name, namespace):
+                    all_ok = False
+                    self.logInfo(f"Pod {p_name} 尚未就绪，继续等待...")
+                    break
+            if all_ok:
+                return True
+
+            time.sleep(5)
+        return False
+
+    def is_pod_ready(self, pod_name, namespace="kube-system"):
+        """
+        查看pod节点是否Ready
+
+        参数说明：
+            param pod_name: 精确的 Pod 名称
+            param namespace: 命名空间
+
+        返回值说明：
+            bool: 是否成功
+        """
+        # 使用 jsonpath 提取 Ready 条件的状态值
+        # 注意：f-string 里的双大括号 {{ }} 是为了转义，让 kubectl 收到的是单括号
+        cmd = (f"kubectl get pod {pod_name} -n {namespace} "
+               f"-o jsonpath='{{.status.conditions[?(@.type==\"Ready\")].status}}'")
+
+        res = self.master.run({'command': [cmd]})
+
+        stdout = res.get("stdout", "").split("root@#>")[0].strip()
+        if res.get("stderr"):
+            return False
+        return stdout == "True"
+
     def create_dir(self, node_name: str, path: str) -> None:
         """在节点上创建目录
 

@@ -81,6 +81,8 @@ class TestContainerShareMem004(KubernetesBaseCase):
         self.logStep("P1.环境中存在2个及以上节点")
         node_num = self.get_node_number()
         self.assertGreaterEqual(node_num, 2, "节点数不大于等于2")
+        wait_success = self.wait_for_pods_ready("shm-csi-driver")
+        self.assertTrue(wait_success, "pod未就绪")
 
         self.logStep("P2.K8s/RackManager、ubmsd功能正常无异常，完成容器内存共享需要的环境部署工作")
         pod_list = self.get_pod_list_by_name("shm-csi-driver")
