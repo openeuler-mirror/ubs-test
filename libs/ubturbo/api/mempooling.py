@@ -552,7 +552,12 @@ def check_memborrow_mode(nodes: object) -> object:
     for idx, node in enumerate(nodes):
         while stop_time - start_time < 300:
             set_ret = basic.run(node, vm_set_memFragment, timeout=20).stdout
-            set_ret_code = int([x for x in set_ret.splitlines() if x.strip()][-1])
+            lines = [x.strip() for x in set_ret.splitlines() if x.strip()]
+            set_ret_code = None
+            for line in reversed(lines):
+                if line.isdigit():
+                    set_ret_code = int(line)
+                    break
             if set_ret_code != 200:
                 time.sleep(2)
                 stop_time = time.time()
