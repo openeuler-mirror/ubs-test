@@ -42,7 +42,7 @@ class TestContainerMemBorrow011(KubernetesBaseCase):
         self.pod_name = "pod-for-mem"
         self.filepath = "/tmp/memborrow"
         self.run_node_name = "worker1"
-        self.key_word1 = "node/worker1"
+        self.key_word1 = "worker1"
         self.yaml_base_path = Path(__file__).parent.parent.parent.parent.parent / "resource" / "ubsvirt" / "yaml" / "test_container_mem_borrow_011"
 
     def setup_method(self):
@@ -94,9 +94,11 @@ class TestContainerMemBorrow011(KubernetesBaseCase):
             wait_time += 1
 
         self.assertTrue(borrow_flag, "borrow mem failed")
-
+        time.sleep(10)
         res = self.master.run(
-            {'command': ['kubectl get event -A | grep "mem borrow success" | head -1'], 'waitstr': '#'}).get(
+            {'command': [
+                "kubectl get events -A   --field-selector involvedObject.kind=Node,involvedObject.name=worker1,reason=EscapeAlarm   --sort-by=.metadata.creationTimestamp   -o custom-columns='TIME:.metadata.creationTimestamp,NAMESPACE:.metadata.namespace,REASON:.reason,OBJECT:.involvedObject.name,MESSAGE:.message'   | grep 'mem borrow success' | tail -1"],
+             'waitstr': '#'}).get(
             "stdout").replace("root@#>", "")
 
         self.logStep("E1.存在host水线告警，水线压力92")
