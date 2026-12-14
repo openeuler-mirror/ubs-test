@@ -91,6 +91,7 @@ class TestContainerMemBorrow045(KubernetesBaseCase):
 
         self.logStep("E2.清理缓存、预留内存成功")
         self.node_dict['worker1'].run({'command': ['numastat -cvm']})
+        self.set_watermark(75, 80, 85)
 
         self.logStep("S3.在pod使用redis模型进行加压触发内存借用")
         self.start_redis_server(run_node_name, self.test_pod.pod_name)
@@ -122,5 +123,6 @@ class TestContainerMemBorrow045(KubernetesBaseCase):
         self.assertTrue(flag2, "mem return failed")
 
     def teardown_method(self):
+        self.set_watermark(80, 85, 92)
         self.clear_huge_pages(self.node_dict.get('worker1'))
         self.clear_test_pod()
