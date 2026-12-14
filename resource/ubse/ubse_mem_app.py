@@ -910,6 +910,12 @@ class UbseMemApp(cmd.Cmd):
         self.lib_ubse.ubs_engine_client_initialize.argtypes = [ctypes.c_char_p]
         self.lib_ubse.ubs_engine_client_initialize.restype = ctypes.c_int32
 
+        auditSuppressSet = getattr(self.lib_ubse, 'ubse_audit_suppress_set', None)
+        if auditSuppressSet is not None:
+            auditSuppressSet.argtypes = [ctypes.c_int]
+            auditSuppressSet.restype = None
+            auditSuppressSet(1)
+
         self.lib_ubse.ubs_error_name.argtypes = [ctypes.c_int32]  # int32_t error
         self.lib_ubse.ubs_error_name.restype = ctypes.c_char_p  # const char *
 
