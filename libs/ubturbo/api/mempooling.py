@@ -513,8 +513,8 @@ def return_mem(nodes):
 def parse_mem_mode_output(raw: str) -> Tuple[Optional[Dict[str, Any]], Optional[int]]:
     """
     解析 ubse 输出日志：
-    - 倒数第二行：Python 字典字符串 -> json_dict
-    - 倒数第一行：包含 3 位返回码，例如 200 -> ret_code
+    - Python 字典字符串
+    - 返回码
     """
     # 去掉空行，只保留非空行
     lines = [line.strip() for line in raw.splitlines() if line.strip()]
@@ -522,19 +522,24 @@ def parse_mem_mode_output(raw: str) -> Tuple[Optional[Dict[str, Any]], Optional[
         # 格式不对
         return None, None
 
-    # 倒数第二行：结果 dict
-    json_line = lines[-2]
+    json_dict: Optional[Dict[str, Any]] = None
+    ret_code: Optional[int] = None
 
-    ret_code = get_code(raw)
+    for line in reversed(lines):
+        if ret_code is None and line.isdigit():
+            ret_code = int(line)
+            continue
 
-    # 解析 dict（安全替代 eval）
-    json_dict: Optional[Dict[str, Any]]
-    try:
-        obj = ast.literal_eval(json_line)
-        json_dict = obj if isinstance(obj, dict) else None
-    except (SyntaxError, ValueError):
-        json_dict = None
+        if json_dict is None and line.startswith("{") and line.endswith("}"):
+            try:
+                obj = ast.literal_eval(line)
+                if isinstance(obj, dict):
+                    json_dict = obj
+            except (SyntaxError, ValueError):
+                pass
 
+        if json_dict is not None and ret_code is not None:
+            break
     return json_dict, ret_code
 
 
