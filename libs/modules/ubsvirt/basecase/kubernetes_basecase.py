@@ -1212,6 +1212,30 @@ class KubernetesBaseCase(UBSVirtBaseCase):
         if not flag:
             raise RuntimeError("redis server create failed")
 
+    def start_redis_server_with_save(self, node_name: str, pod_name: str = "pod-for-mem") -> None:
+        """启动Redis服务器
+
+        参数说明：
+            node_name: 节点名称
+            pod_name: Pod名称
+        """
+        node = self.node_dict[node_name]
+        server_cmd = f"kubectl exec -n kube-system {pod_name} -- /redis/redis-server /redis/redis.conf  --save \"\" &"
+        ssh_node = get_new_sshconnect(self.master)
+        ssh_node.run({'command': [server_cmd], 'waitstr': '#', 'timeout': 30, 'shnormal': True})
+        wait_time = 0
+        flag = False
+        cmd = "ps axf | grep redis-server | grep -v grep | awk '{print $1}'"
+        while wait_time < 60:
+            server_pid = node.run({'command': [cmd], 'waitstr': '#'}).get("stdout").split("\r\n")[0]
+            if server_pid:
+                flag = True
+                break
+            wait_time = wait_time + 5
+            time.sleep(5)
+        if not flag:
+            raise RuntimeError("redis server create failed")
+
     def stress_redis(self, stress_type: str = "numa", pod_name: str = "pod-for-mem") -> None:
         """使用Redis进行压力测试
 
