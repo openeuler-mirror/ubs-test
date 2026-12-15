@@ -352,9 +352,16 @@ class ContainerOvercommitBaseCase(ATBaseCase):
         
         if not daemon:
             _ = self.update_ledger()
-        
+
         entry_list: List[LedgerEntry] = []
         for borrow_id in borrow_ids:
+            if borrow_id not in self.ledger.entries:
+                basic.wait_until(
+                    condition_func=lambda bid=borrow_id: (self.update_ledger(), bid in self.ledger.entries)[1],
+                    timeout=30,
+                    check_sep=5,
+                    timeout_callback=self.fail_callback,
+                )
             entry_list.append(self.ledger.entries[borrow_id])
         
         return res, entry_list
