@@ -30,7 +30,10 @@ class UbsVirtAgentBase:
         pass
 
     def _setup_function_prototypes(self):
-        pass
+        if hasattr(self.lib_ubse, 'ubse_audit_suppress_set'):
+            self.lib_ubse.ubse_audit_suppress_set.argtypes = [ctypes.c_int]
+            self.lib_ubse.ubse_audit_suppress_set.restype = None
+            self.lib_ubse.ubse_audit_suppress_set(1)
 
     def _load_library(self):
         self.lib_ubse = ctypes.CDLL(LIB_PATH)
