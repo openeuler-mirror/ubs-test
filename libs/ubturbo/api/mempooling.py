@@ -524,8 +524,8 @@ def parse_mem_mode_output(raw: str) -> Tuple[Optional[Dict[str, Any]], Optional[
 
     # 倒数第二行：结果 dict
     json_line = lines[-2]
-    # 倒数第一行：返回码
-    ret_line = lines[-1]
+
+    ret_code = get_code(raw)
 
     # 解析 dict（安全替代 eval）
     json_dict: Optional[Dict[str, Any]]
@@ -534,10 +534,6 @@ def parse_mem_mode_output(raw: str) -> Tuple[Optional[Dict[str, Any]], Optional[
         json_dict = obj if isinstance(obj, dict) else None
     except (SyntaxError, ValueError):
         json_dict = None
-
-    # 解析返回码：取最后一行中的 3 位数字
-    m = re.search(r'(\d{3})', ret_line)
-    ret_code: Optional[int] = int(m.group(1)) if m else None
 
     return json_dict, ret_code
 
