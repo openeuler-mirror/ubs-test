@@ -80,10 +80,11 @@ class TestContainerMemBorrow013(KubernetesBaseCase):
     @pytest.mark.case_info(level='P1', type='Functional')
     def test_container_mem_borrow_013(self):
         self.logStep("S1.登录C1，C2加压，使得内存超过第二水位线92%")
-        self.start_redis_server(self.run_node_name, "test-pod-01")
-        self.start_redis_server(self.run_node_name, "test-pod-02")
-        self.stress_redis("node", "test-pod-01")
-        self.stress_redis("node", "test-pod-02")
+        self.set_watermark(75, 80, 85)
+        self.start_redis_server_with_save(self.run_node_name, "test-pod-01")
+        self.start_redis_server_with_save(self.run_node_name, "test-pod-02")
+        self.stress_redis_by_value(5000000, "test-pod-01")
+        self.stress_redis_by_value(5000000, "test-pod-02")
 
         self.logStep("E1.存在水位线告警，借用4G")
         flag1 = self.check_numa_borrow_size("worker1", 4096, 600)
@@ -91,11 +92,8 @@ class TestContainerMemBorrow013(KubernetesBaseCase):
 
         self.logStep("S2.创建C3，对C3加压")
         self.test_pod3 = self.create_pod(str(self.yaml_base_path / "pod_config3.yaml"))
-        self.start_redis_server(self.run_node_name, "test-pod-03")
-        server_cmd = [
-            f"nohup kubectl exec -n kube-system test-pod-03 -- /redis/redis-benchmark -t set,get -n 20000000 -c 128 -r 1850000 -h 127.0.0.1 -p 6379 -d 2048 --threads 64 > /dev/null 2>&1 &"]
-        ssh_node = get_new_sshconnect(self.master)
-        ssh_node.run({'command': server_cmd, 'waitstr': 'avg_msec'})
+        self.start_redis_server_with_save(self.run_node_name, "test-pod-03")
+        self.stress_redis_by_value(1850000, "test-pod-03")
 
         self.logStep("E2.存在水位线告警，借用8G")
         flag2 = self.check_numa_borrow_size("worker1", 8192, 600)
@@ -105,7 +103,7 @@ class TestContainerMemBorrow013(KubernetesBaseCase):
         if self.node_num > 2:
             self.node_dict['worker2'].run({'command': ['systemctl start ubse']})
             self.node_dict['worker3'].run({'command': ['systemctl start ubse']})
-
+        self.set_watermark(80, 85, 92)
         self.clear_huge_pages(self.node_dict.get('worker1'))
         self.clear_redis_stress("test-pod-01")
         self.clear_redis_stress("test-pod-02")
