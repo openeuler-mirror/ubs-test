@@ -552,12 +552,7 @@ def check_memborrow_mode(nodes: object) -> object:
     for idx, node in enumerate(nodes):
         while stop_time - start_time < 300:
             set_ret = basic.run(node, vm_set_memFragment, timeout=20).stdout
-            lines = [x.strip() for x in set_ret.splitlines() if x.strip()]
-            set_ret_code = None
-            for line in reversed(lines):
-                if line.isdigit():
-                    set_ret_code = int(line)
-                    break
+            set_ret_code = get_code(set_ret)
             if set_ret_code != 200:
                 time.sleep(2)
                 stop_time = time.time()
@@ -876,3 +871,12 @@ def getHugePageTotal(node, numa_id) -> int:
         return int(ret)
     basic.logger.error(f"获取numa{numa_id}大页总数量失败")
     return -1
+
+def get_code(ret_stdout) -> int:
+    lines = [x.strip() for x in ret_stdout.splitlines() if x.strip()]
+    ret = None
+    for line in reversed(lines):
+        if line.isdigit():
+            ret = int(line)
+            break
+    return ret
