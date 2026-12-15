@@ -119,12 +119,14 @@ def res2json(res):
     lines = res.strip().splitlines()
     if not lines:
         return {}
-    
-    last_line = lines[-1].strip()
-    try:
-        return json.loads(last_line)
-    except json.JSONDecodeError:
-        return {}
+    for line in reversed(lines):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                return json.loads(line)
+            except json.JSONDecodeError:
+                continue
+    return {}
 
 
 def start_container(node, count):
