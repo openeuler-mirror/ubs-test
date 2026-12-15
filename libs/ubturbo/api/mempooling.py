@@ -880,4 +880,6 @@ def get_code(ret_stdout) -> int:
         if line.isdigit():
             ret = int(line)
             break
+    if ret is None:
+        basic.logger.error(f"未找到返回码")
     return ret
