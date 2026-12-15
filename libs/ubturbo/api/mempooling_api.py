@@ -6,6 +6,8 @@ import time
 import re
 import json
 from typing import Union
+
+from libs.ubturbo.api.mempooling import get_code
 from libs.ubturbo.common import basic, env
 import libs.ubturbo.api.mempooling as mempooling
 import libs.ubturbo.api.numa as numa
@@ -170,7 +172,7 @@ def function_borrow_execute(node, borrow_execute_input_parameter: Union[BorrowEx
         json_dict = json.dumps(borrow_execute_input_parameter)
         borrow_execute = f"python3 /home/mempooling-test/sdk/call_virt.py call_borrow_execute '{json_dict}' {file_path}"
     ret_stdout = basic.run(node, borrow_execute, timeout=timeout).stdout
-    ret = int([x for x in ret_stdout.splitlines() if x.strip()][-1])
+    ret = mempooling.get_code(ret_stdout)
     if ret == 200:
         time.sleep(20)
     basic.run(node, f"sync {file_path}", timeout=15)
@@ -302,7 +304,7 @@ def function_rollback(node, borrowinnode, borrowids):
     }
     mem_roolback = f"python3 /home/mempooling-test/sdk/call_virt.py call_mem_roolback '{json.dumps(payload)}'"
     ret_stdout = basic.run(node, mem_roolback, timeout=120).stdout
-    ret = int([x for x in ret_stdout.splitlines() if x.strip()][-1])
+    ret = mempooling.get_code(ret_stdout)
     # 由于回滚接口返回500存在部分回滚的情况，所以不需要判断http返回码是否是200，一律等待100s
     time.sleep(100)
     return ret
@@ -318,7 +320,7 @@ def function_return(node, nodeid, timeout=30 * 60):
     """
     cmd = f"python3 /home/mempooling-test/sdk/call_virt.py call_mem_return '{str(mempooling.node_to_num(nodeid))}'"
     ret_stdout = basic.run(node, cmd, timeout=timeout).stdout
-    ret = int([x for x in ret_stdout.splitlines() if x.strip()][-1])
+    ret = mempooling.get_code(ret_stdout)
     if ret == 200:
         time.sleep(30)
     return ret
@@ -420,7 +422,7 @@ def function_migrate_strategy(node, borrowinnode, borrowsize, vminfolist, file_p
     }
     migrate_strategy = f"python3 /home/mempooling-test/sdk/call_virt.py call_migrate_strategy '{json.dumps(payload)}' {file_path}"
     ret_stdout = basic.run(node, migrate_strategy, timeout=180).stdout
-    ret = int([x for x in ret_stdout.splitlines() if x.strip()][-1])
+    ret = mempooling.get_code(ret_stdout)
     basic.run(node, f"sync {file_path}", timeout=15)
     basic.run(node, f"cat {file_path}", timeout=15)
     return ret
@@ -476,7 +478,7 @@ def function_borrow_strategy(node, srcnid, srcsocketid, srcnumaid, borrowsize, t
     borrow_strategy = \
         f"python3 /home/mempooling-test/sdk/call_virt.py call_get_borrow_strategy '{json.dumps(payload)}' {file_path}"
     ret_stdout = basic.run(node, borrow_strategy).stdout
-    ret = int([x for x in ret_stdout.splitlines() if x.strip()][-1])
+    ret = mempooling.get_code(ret_stdout)
     if ret != 200 and ret != 500:
         raise Exception(f"本次借用策略的返回码既不是200也不是500，实际返回码为：{ret}")
     if ret == 200:
@@ -519,7 +521,7 @@ def function_migrate_execute(node, borrowinnode, borrowids, vminfolist, waitingt
     }
     migrate_execute = f"python3 /home/mempooling-test/sdk/call_virt.py call_migrate_execute '{json.dumps(payload)}'"
     ret_stdout = basic.run(node, migrate_execute, timeout=180).stdout
-    ret = int([x for x in ret_stdout.splitlines() if x.strip()][-1])
+    ret = mempooling.get_code(ret_stdout)
     return ret
 
 
@@ -578,7 +580,7 @@ def set_anti_affinity(node, affinity_set):
     affinity_set_str = json.dumps(affinity_set)
     cmd = f"python3 /home/mempooling-test/sdk/call_virt.py call_anti_affinity '{affinity_set_str}'"
     ret = basic.run(node, cmd, timeout=300).stdout
-    return int([x for x in ret.splitlines() if x.strip()][-1])
+    return mempooling.get_code(ret)
 
 
 def get_peer_socket_id(node, native_node_id, native_socket_id, target_node_id):
@@ -608,7 +610,7 @@ def function_vm_info(node, file_path=SDK_RESPONSE_PATH + "vm_info.json", timeout
     sys.rm(node, file_path)
     vm_info_query = f'''python3 /home/mempooling-test/sdk/call_virt.py call_get_vm_info "" {file_path}'''
     ret = basic.run(node, vm_info_query, timeout=timeout).stdout
-    code = int([x for x in ret.splitlines() if x.strip()][-1])
+    code = mempooling.get_code(ret)
     if code == 200:
         basic.run(node, f"sync {file_path}", timeout=15)
         basic.run(node, f"cat {file_path}", timeout=15)
@@ -624,7 +626,7 @@ def function_node_info(node, file_path=SDK_RESPONSE_PATH + "node_info.json", tim
     sys.rm(node, file_path)
     node_info_query = f'''python3 /home/mempooling-test/sdk/call_virt.py call_get_node_info "" {file_path}'''
     ret = basic.run(node, node_info_query, timeout=timeout).stdout
-    code = int([x for x in ret.splitlines() if x.strip()][-1])
+    code = mempooling.get_code(ret)
     if code == 200:
         basic.run(node, f"sync {file_path}", timeout=15)
         basic.run(node, f"cat {file_path}", timeout=15)

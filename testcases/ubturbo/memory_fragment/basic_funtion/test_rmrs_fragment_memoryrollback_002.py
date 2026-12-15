@@ -6,6 +6,7 @@ import libs.ubturbo.api.libvirt as lv_api
 import libs.ubturbo.api.mempooling as mempooling_common
 import libs.ubturbo.api.mempooling_api as api
 from libs.core.basecase.ubturbo.mempooling_basecase import MempoolingBaseCase
+from libs.ubturbo.api.mempooling import get_code
 from libs.ubturbo.common import basic, env
 
 
@@ -87,7 +88,7 @@ class TestRmrsFragmentMemoryrollback002(MempoolingBaseCase):
         mem_roolback = f"python3 /home/mempooling-test/sdk/call_virt.py call_mem_roolback '{json.dumps(payload)}'"
         ret = basic.run(self.nodeagent, mem_roolback, timeout=1200).stdout
         self.logStep("E4、回滚成功")
-        self.assertEqual(int([x for x in ret.splitlines() if x.strip()][-1]), 200, "调用内存回滚函数失败")
+        self.assertEqual(get_code(ret), 200, "调用内存回滚函数失败")
 
     def teardown_method(self):
         """Legacy: postTestCase"""

@@ -513,8 +513,8 @@ def return_mem(nodes):
 def parse_mem_mode_output(raw: str) -> Tuple[Optional[Dict[str, Any]], Optional[int]]:
     """
     解析 ubse 输出日志：
-    - 倒数第二行：Python 字典字符串 -> json_dict
-    - 倒数第一行：包含 3 位返回码，例如 200 -> ret_code
+    - Python 字典字符串
+    - 返回码
     """
     # 去掉空行，只保留非空行
     lines = [line.strip() for line in raw.splitlines() if line.strip()]
@@ -522,23 +522,24 @@ def parse_mem_mode_output(raw: str) -> Tuple[Optional[Dict[str, Any]], Optional[
         # 格式不对
         return None, None
 
-    # 倒数第二行：结果 dict
-    json_line = lines[-2]
-    # 倒数第一行：返回码
-    ret_line = lines[-1]
+    json_dict: Optional[Dict[str, Any]] = None
+    ret_code: Optional[int] = None
 
-    # 解析 dict（安全替代 eval）
-    json_dict: Optional[Dict[str, Any]]
-    try:
-        obj = ast.literal_eval(json_line)
-        json_dict = obj if isinstance(obj, dict) else None
-    except (SyntaxError, ValueError):
-        json_dict = None
+    for line in reversed(lines):
+        if ret_code is None and line.isdigit():
+            ret_code = int(line)
+            continue
 
-    # 解析返回码：取最后一行中的 3 位数字
-    m = re.search(r'(\d{3})', ret_line)
-    ret_code: Optional[int] = int(m.group(1)) if m else None
+        if json_dict is None and line.startswith("{") and line.endswith("}"):
+            try:
+                obj = ast.literal_eval(line)
+                if isinstance(obj, dict):
+                    json_dict = obj
+            except (SyntaxError, ValueError):
+                pass
 
+        if json_dict is not None and ret_code is not None:
+            break
     return json_dict, ret_code
 
 
@@ -552,7 +553,7 @@ def check_memborrow_mode(nodes: object) -> object:
     for idx, node in enumerate(nodes):
         while stop_time - start_time < 300:
             set_ret = basic.run(node, vm_set_memFragment, timeout=20).stdout
-            set_ret_code = int([x for x in set_ret.splitlines() if x.strip()][-1])
+            set_ret_code = get_code(set_ret)
             if set_ret_code != 200:
                 time.sleep(2)
                 stop_time = time.time()
@@ -871,3 +872,14 @@ def getHugePageTotal(node, numa_id) -> int:
         return int(ret)
     basic.logger.error(f"获取numa{numa_id}大页总数量失败")
     return -1
+
+def get_code(ret_stdout) -> int:
+    lines = [x.strip() for x in ret_stdout.splitlines() if x.strip()]
+    ret = None
+    for line in reversed(lines):
+        if line.isdigit():
+            ret = int(line)
+            break
+    if ret is None:
+        basic.logger.error(f"未找到返回码")
+    return ret

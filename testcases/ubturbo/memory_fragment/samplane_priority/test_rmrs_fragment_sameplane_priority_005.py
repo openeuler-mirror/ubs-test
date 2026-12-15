@@ -5,6 +5,7 @@ import pytest
 import libs.ubturbo.api.mempooling as mempooling_common
 import libs.ubturbo.api.mempooling_api as api
 from libs.core.basecase.ubturbo.mempooling_basecase import MempoolingBaseCase
+from libs.ubturbo.api.mempooling import get_code
 from libs.ubturbo.common import basic
 
 
@@ -105,7 +106,7 @@ class TestRmrsFragmentSameplanePriority005(MempoolingBaseCase):
         migrate_execute = f"python3 /home/mempooling-test/sdk/call_virt.py call_migrate_execute '{json.dumps(payload)}'"
         ret = basic.run(self.nodemaster, migrate_execute, timeout=500).stdout
         self.logStep("E2、迁出执行接口响应成功，返回码200")
-        self.assertEqual(int([x for x in ret.splitlines() if x.strip()][-1]), 200, "E2、调用迁出执行函数失败")
+        self.assertEqual(get_code(ret), 200, "E2、调用迁出执行函数失败")
         self.assertEqual(self.get_numa_info_tuple(self.nodemaster, presentNumaId)[2], 512 - 128, f"迁出大小不符合预期")
 
     def teardown_method(self):
