@@ -6,6 +6,7 @@ import libs.ubturbo.api.libvirt as lv_api
 import libs.ubturbo.api.mempooling as mempooling_common
 import libs.ubturbo.api.mempooling_api as api
 from libs.core.basecase.ubturbo.at_basecase import ATBaseCase
+from libs.ubturbo.api.mempooling import get_code
 from libs.ubturbo.common import basic, env
 
 
@@ -101,7 +102,7 @@ class TestRmrsFragmentThirdMigoutExecute003(ATBaseCase):
         migrate_execute = f"python3 /home/mempooling-test/sdk/call_virt.py call_migrate_execute '{json.dumps(payload)}'"
         ret = basic.run(self.nodeagent, migrate_execute, timeout=120).stdout
         self.logStep("E4、接口响应200，虚机A的512M分布在node1的numa0、512M分布在numa2上")
-        self.assertEqual(int([x for x in ret.splitlines() if x.strip()][-1]), 200)
+        self.assertEqual(get_code(ret), 200)
         # check
 
         self.logStep("S5、在numa0上成功创建1个1U1G虚机B")
