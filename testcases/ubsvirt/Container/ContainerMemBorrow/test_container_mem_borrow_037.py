@@ -109,12 +109,15 @@ class TestContainerMemBorrow037(KubernetesBaseCase):
         self.start_redis_server(self.run_node_name)
 
         self.logStep("S3.在pod使用redis模型进行加压触发内存借用")
+        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
         self.stress_redis("node")
 
         self.logStep("E3.借用4G内存")
-        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
 
         self.logStep("S4.在日志中查看借用成功标志")
+        res_ratio = self.check_ratio_greater_num(start_time, self.run_node_name, 85, 600)
+        self.assertTrue(res_ratio, "水线未超过借用水线")
+
         wait_time = 0
         borrow_flag = False
         while wait_time < 5:
@@ -169,6 +172,8 @@ class TestContainerMemBorrow037(KubernetesBaseCase):
         self.delete_pod_by_name(self.pod_name)
 
         self.logStep("E6.删除成功，清理环境成功")
+        res_return = self.check_numa_mem_return(self.run_node_name)
+        self.assertTrue(res_return, "mem return failed")
 
     def teardown_method(self):
         """测试清理"""

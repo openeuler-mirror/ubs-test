@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from libs.modules.ubsvirt.api.client import get_date_timestamp
 from libs.modules.ubsvirt.basecase.kubernetes_basecase import KubernetesBaseCase
 
 
@@ -74,6 +75,7 @@ class TestContainerMemBorrow012(KubernetesBaseCase):
     @pytest.mark.case_info(level='P1', type='Functional')
     def test_container_mem_borrow_012(self):
         self.logStep("S1.登录C1，C2加压，使得内存超过第二水位线92%")
+        self.set_watermark(75, 80, 85)
         self.assertIn(int(self.test_pod1.numa_affinity), [0, 1, 2, 3],
                       f"pod1 numa affinity is empty, num is {self.test_pod1.numa_affinity}")
         self.assertIn(int(self.test_pod2.numa_affinity), [0, 1, 2, 3],
@@ -92,23 +94,32 @@ class TestContainerMemBorrow012(KubernetesBaseCase):
 
         self.start_redis_server(self.run_node_name, "test-pod-01")
         self.start_redis_server(self.run_node_name, "test-pod-02")
+        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
         self.stress_redis("numa", "test-pod-01")
         self.stress_redis("numa", "test-pod-02")
 
         self.logStep("E1.存在水位线告警，借用2G")
-        flag1 = self.check_numa_borrow_size(self.run_node_name, 2048, 600)
+        res_ratio = self.check_ratio_greater_num(start_time, self.run_node_name, 85, 600)
+        self.assertTrue(res_ratio, "水线未超过借用水线")
+
+        flag1 = self.check_numa_borrow_size(self.run_node_name, 2048, 120)
         self.assertTrue(flag1, "borrow mem failed")
 
         self.logStep("S2.创建C3，对C3加压")
         self.test_pod3 = self.create_pod(str(self.yaml_base_path / "pod_config3.yaml"))
         self.start_redis_server(self.run_node_name, "test-pod-03")
+        start_time2 = get_date_timestamp(self.node_dict[self.run_node_name])
         self.stress_redis("numa", "test-pod-03")
 
         self.logStep("E2.存在水位线告警，借用4G")
-        flag2 = self.check_numa_borrow_size(self.run_node_name, 4096, 600)
+        res_ratio2 = self.check_ratio_greater_num(start_time2, self.run_node_name, 85, 600)
+        self.assertTrue(res_ratio2, "水线未超过借用水线")
+
+        flag2 = self.check_numa_borrow_size(self.run_node_name, 4096, 120)
         self.assertTrue(flag2, "borrow mem failed")
 
     def teardown_method(self):
+        self.set_watermark(80, 85, 92)
         if self.node_num > 2:
             self.node_dict['worker2'].run({'command': ['systemctl start ubse']})
             self.node_dict['worker3'].run({'command': ['systemctl start ubse']})
@@ -117,3 +128,6 @@ class TestContainerMemBorrow012(KubernetesBaseCase):
         self.delete_pod_by_name('test-pod-01')
         self.delete_pod_by_name('test-pod-02')
         self.delete_pod_by_name('test-pod-03')
+
+        res_return = self.check_numa_mem_return(self.run_node_name)
+        self.assertTrue(res_return, "mem return failed")

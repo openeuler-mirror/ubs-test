@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from libs.modules.ubsvirt.api.client import get_date_timestamp
 from libs.modules.ubsvirt.basecase.kubernetes_basecase import KubernetesBaseCase
 
 
@@ -47,6 +48,7 @@ class TestContainerMemBorrow044(KubernetesBaseCase):
         self.yaml_base_path = Path(__file__).parent.parent.parent.parent.parent / "resource" / "ubsvirt" / "yaml" / "test_container_mem_borrow_044"
         self.test_pod = None
         self.numa_affinity = 0
+        self.run_node_name = "worker1"
 
     def setup_method(self):
         self.init_mem_borrow_params()
@@ -78,9 +80,13 @@ class TestContainerMemBorrow044(KubernetesBaseCase):
         self.logStep("E2.清理缓存、预留内存成功")
 
         self.logStep("S3.在pod使用redis模型进行加压触发内存借用")
+        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
         self.add_stress(self.test_pod, 94, "worker1", bind_numa=True)
 
         self.logStep("E3.借用2G内存")
+        res_ratio = self.check_ratio_greater_num(start_time, self.run_node_name, 85, 600)
+        self.assertTrue(res_ratio, "水线未超过借用水线")
+
         flag1 = self.check_numa_borrow_size("worker1", 2048, 600)
         self.assertTrue(flag1, "borrow mem failed")
 

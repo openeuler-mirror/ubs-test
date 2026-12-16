@@ -82,9 +82,11 @@ class TestContainerMemBorrow011(KubernetesBaseCase):
         self.config_hugepage_with_mem_hugepage(self.run_node_name, numa_num, 7.1 * 1024)
         time.sleep(10)
         self.start_redis_server(self.run_node_name)
+        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
         self.stress_redis()
 
-        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
+        res_ratio = self.check_ratio_greater_num(start_time, self.run_node_name, 85, 600)
+        self.assertTrue(res_ratio, "水线未超过借用水线")
         wait_time = 0
         borrow_flag = False
         while wait_time < 3:
@@ -110,7 +112,7 @@ class TestContainerMemBorrow011(KubernetesBaseCase):
             ratio_num = float(match.group(1))
             #物理机8g容器需要降低水线
             flag = (ratio_num >= 85.0)
-        self.assertTrue(flag, f"memory used ratio is {ratio_num} lower than 92")
+        self.assertTrue(flag, f"memory used ratio is {ratio_num} lower than 85")
 
         self.logStep("S2.清除加压脚本，执行kubectl get event -A查看水线告警")
         self.delete_pod_by_name(self.pod_name)

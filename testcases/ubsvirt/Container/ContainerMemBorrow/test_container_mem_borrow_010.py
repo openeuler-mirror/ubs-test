@@ -82,9 +82,11 @@ class TestContainerMemBorrow010(KubernetesBaseCase):
             self.config_hugepage_with_mem_hugepage(self.run_node_name, numa_num, mem_reserved)
         time.sleep(10)
         self.start_redis_server(self.run_node_name)
+        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
         self.stress_redis("node")
 
-        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
+        res_ratio = self.check_ratio_greater_num(start_time, self.run_node_name, 92, 600)
+        self.assertTrue(res_ratio, "水线未超过借用水线")
         wait_time = 0
         borrow_flag = False
         while wait_time < 3:
