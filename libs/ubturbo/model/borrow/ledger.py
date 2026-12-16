@@ -60,9 +60,14 @@ class Ledger:
         """
         query_curl = GET_BORROW_SDK_PATH
         try:
-            res = json.loads(basic.run(node, query_curl).stdout)
-            return res["borrows"]
-        except json.JSONDecodeError:
+            stdout = basic.run(node, query_curl).stdout
+            json_start = stdout.find('{')
+            if json_start == -1:
+                return []
+            decoder = json.JSONDecoder()
+            res, _ = decoder.raw_decode(stdout[json_start:])
+            return res.get("borrows", [])
+        except (json.JSONDecodeError, ValueError):
             return []
 
     @classmethod
