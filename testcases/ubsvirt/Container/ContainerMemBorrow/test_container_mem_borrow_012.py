@@ -75,6 +75,7 @@ class TestContainerMemBorrow012(KubernetesBaseCase):
     @pytest.mark.case_info(level='P1', type='Functional')
     def test_container_mem_borrow_012(self):
         self.logStep("S1.登录C1，C2加压，使得内存超过第二水位线92%")
+        self.set_watermark(75, 80, 85)
         self.assertIn(int(self.test_pod1.numa_affinity), [0, 1, 2, 3],
                       f"pod1 numa affinity is empty, num is {self.test_pod1.numa_affinity}")
         self.assertIn(int(self.test_pod2.numa_affinity), [0, 1, 2, 3],
@@ -118,6 +119,7 @@ class TestContainerMemBorrow012(KubernetesBaseCase):
         self.assertTrue(flag2, "borrow mem failed")
 
     def teardown_method(self):
+        self.set_watermark(80, 85, 92)
         if self.node_num > 2:
             self.node_dict['worker2'].run({'command': ['systemctl start ubse']})
             self.node_dict['worker3'].run({'command': ['systemctl start ubse']})
