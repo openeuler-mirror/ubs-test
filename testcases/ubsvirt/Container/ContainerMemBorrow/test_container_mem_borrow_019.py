@@ -73,10 +73,10 @@ class TestContainerMemBorrow019(KubernetesBaseCase):
 
         self.node_dict['worker1'].run({'command': ['numastat -cvm']})
         self.start_redis_server(self.run_node_name, self.test_pod.pod_name)
+        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
         self.stress_redis("node", self.test_pod.pod_name)
 
         self.logStep("E1.event有水位线告警，Matrix agent日志本周期无内存借用决策打印")
-        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
         res_ratio = self.check_ratio_greater_num(start_time, self.run_node_name, 85, 600)
         self.assertTrue(res_ratio, "水线未超过借用水线")
 

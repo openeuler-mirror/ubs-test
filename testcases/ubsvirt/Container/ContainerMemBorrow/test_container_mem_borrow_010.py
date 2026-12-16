@@ -85,6 +85,8 @@ class TestContainerMemBorrow010(KubernetesBaseCase):
         self.stress_redis("node")
 
         start_time = get_date_timestamp(self.node_dict[self.run_node_name])
+        res_ratio = self.check_ratio_greater_num(start_time, self.run_node_name, 92, 600)
+        self.assertTrue(res_ratio, "水线未超过借用水线")
         wait_time = 0
         borrow_flag = False
         while wait_time < 3:

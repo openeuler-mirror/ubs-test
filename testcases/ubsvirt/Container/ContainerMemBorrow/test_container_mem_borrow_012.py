@@ -93,11 +93,11 @@ class TestContainerMemBorrow012(KubernetesBaseCase):
 
         self.start_redis_server(self.run_node_name, "test-pod-01")
         self.start_redis_server(self.run_node_name, "test-pod-02")
+        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
         self.stress_redis("numa", "test-pod-01")
         self.stress_redis("numa", "test-pod-02")
 
         self.logStep("E1.存在水位线告警，借用2G")
-        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
         res_ratio = self.check_ratio_greater_num(start_time, self.run_node_name, 85, 600)
         self.assertTrue(res_ratio, "水线未超过借用水线")
 
@@ -107,10 +107,14 @@ class TestContainerMemBorrow012(KubernetesBaseCase):
         self.logStep("S2.创建C3，对C3加压")
         self.test_pod3 = self.create_pod(str(self.yaml_base_path / "pod_config3.yaml"))
         self.start_redis_server(self.run_node_name, "test-pod-03")
+        start_time2 = get_date_timestamp(self.node_dict[self.run_node_name])
         self.stress_redis("numa", "test-pod-03")
 
         self.logStep("E2.存在水位线告警，借用4G")
-        flag2 = self.check_numa_borrow_size(self.run_node_name, 4096, 600)
+        res_ratio2 = self.check_ratio_greater_num(start_time2, self.run_node_name, 85, 600)
+        self.assertTrue(res_ratio2, "水线未超过借用水线")
+
+        flag2 = self.check_numa_borrow_size(self.run_node_name, 4096, 120)
         self.assertTrue(flag2, "borrow mem failed")
 
     def teardown_method(self):

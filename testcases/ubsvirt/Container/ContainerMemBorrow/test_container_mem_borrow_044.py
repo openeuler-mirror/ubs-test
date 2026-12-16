@@ -80,10 +80,10 @@ class TestContainerMemBorrow044(KubernetesBaseCase):
         self.logStep("E2.清理缓存、预留内存成功")
 
         self.logStep("S3.在pod使用redis模型进行加压触发内存借用")
+        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
         self.add_stress(self.test_pod, 94, "worker1", bind_numa=True)
 
         self.logStep("E3.借用2G内存")
-        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
         res_ratio = self.check_ratio_greater_num(start_time, self.run_node_name, 85, 600)
         self.assertTrue(res_ratio, "水线未超过借用水线")
 

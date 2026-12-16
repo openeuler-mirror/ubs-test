@@ -122,10 +122,10 @@ class TestContainerMemBorrow042(KubernetesBaseCase):
         time.sleep(10)
 
         self.start_redis_server(self.run_node_name, self.pod_name)
+        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
         self.stress_redis("numa", self.pod_name)
 
         self.logStep("E3.借用2G内存")
-        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
         res_ratio = self.check_ratio_greater_num(start_time, self.run_node_name, 85, 600)
         self.assertTrue(res_ratio, "水线未超过借用水线")
 
