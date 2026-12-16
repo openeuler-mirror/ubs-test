@@ -1481,7 +1481,7 @@ class KubernetesBaseCase(UBSVirtBaseCase):
 
         while (time.time() - start_time) < timeout:
             cmd = f"grep -a '{node_name}.*genActions start, ratio:' {log_file} | tail -n 20"
-            res = self.master.run({'command': [cmd], 'waitstr': '#'})
+            res = self.master.run({'command': [cmd], 'waitstr': '#', 'returnCode': False})
             stdout = res.get("stdout")
             if stdout:
                 lines = stdout.replace("root@#>", "").split('\n')
@@ -1509,9 +1509,10 @@ class KubernetesBaseCase(UBSVirtBaseCase):
                     ratio_value = float(ratio_match.group(1))
                     numa_match = numa_pattern.search(line)
                     numa_id = numa_match.group(1) if numa_match else "unknown"
-                    logger.info(f"节点{node_name}日志水线比值: {ratio_value}%, numaId: {numa_id}, 阈值: {ratio_num}%")
+                    log_timestamp = time_str + (offset_str or "")
+                    logger.info(f"节点{node_name}日志水线比值: {ratio_value}%, 日志时间戳: {log_timestamp}, numaId: {numa_id}, 阈值: {ratio_num}%")
                     if ratio_value > ratio_num:
-                        logger.info(f"节点{node_name}水线比值{ratio_value}%超过阈值{ratio_num}%, numaId: {numa_id}")
+                        logger.info(f"节点{node_name}水线比值{ratio_value}%超过阈值{ratio_num}%, 日志时间戳: {log_timestamp}, numaId: {numa_id}")
                         return True
             time.sleep(2)
         return False
