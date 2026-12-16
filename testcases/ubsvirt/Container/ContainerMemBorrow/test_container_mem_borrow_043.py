@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from libs.modules.ubsvirt.api.client import get_date_timestamp
 from libs.modules.ubsvirt.basecase.kubernetes_basecase import KubernetesBaseCase
 
 
@@ -117,7 +118,11 @@ class TestContainerMemBorrow043(KubernetesBaseCase):
         self.stress_redis("node", self.pod_name)
 
         self.logStep("E3.借用4G内存")
-        flag1 = self.check_numa_borrow_size("worker1", self.borrow_size, 600)
+        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
+        res_ratio = self.check_ratio_greater_num(start_time, self.run_node_name, 85, 600)
+        self.assertTrue(res_ratio, "水线未超过借用水线")
+
+        flag1 = self.check_numa_borrow_size("worker1", self.borrow_size, 120)
         self.assertTrue(flag1, "borrow mem failed")
 
         self.logStep("S4.在master节点使用kubectl get event查询借用事件，使用numastat -vm查询借用内存")

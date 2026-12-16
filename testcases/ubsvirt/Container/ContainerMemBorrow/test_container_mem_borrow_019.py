@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from libs.modules.ubsvirt.api.client import get_date_timestamp
 from libs.modules.ubsvirt.basecase.kubernetes_basecase import KubernetesBaseCase
 
 
@@ -57,6 +58,7 @@ class TestContainerMemBorrow019(KubernetesBaseCase):
         self.clear_huge_pages(self.node_dict['worker1'])
         self.run_node_name = "worker1"
         self.clear_drop_cache(self.run_node_name)
+        self.set_watermark(75, 80, 85)
 
         self.logStep("P4.已完成内存规格容器C1的创建，且不配置remote-mem-allocation-ratio")
         self.test_pod = self.create_pod(str(self.yaml_base_path / "pod_config1.yaml"))
@@ -74,11 +76,14 @@ class TestContainerMemBorrow019(KubernetesBaseCase):
         self.stress_redis("node", self.test_pod.pod_name)
 
         self.logStep("E1.event有水位线告警，Matrix agent日志本周期无内存借用决策打印")
-        time.sleep(150)
+        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
+        res_ratio = self.check_ratio_greater_num(start_time, self.run_node_name, 85, 600)
+        self.assertTrue(res_ratio, "水线未超过借用水线")
 
         flag2 = self.check_numa_borrow_size("worker1", 4096, 60)
         self.assertFalse(flag2, "has borrow mem, not expect")
 
     def teardown_method(self):
+        self.set_watermark(80, 85, 92)
         self.clear_huge_pages(self.node_dict.get('worker1'))
         self.delete_pod_by_name(self.test_pod.pod_name if self.test_pod else "test-pod-01")

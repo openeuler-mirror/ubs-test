@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from libs.modules.ubsvirt.api.client import get_date_timestamp
 from libs.modules.ubsvirt.basecase.kubernetes_basecase import KubernetesBaseCase
 
 
@@ -96,7 +97,11 @@ class TestContainerMemBorrow012(KubernetesBaseCase):
         self.stress_redis("numa", "test-pod-02")
 
         self.logStep("E1.存在水位线告警，借用2G")
-        flag1 = self.check_numa_borrow_size(self.run_node_name, 2048, 600)
+        start_time = get_date_timestamp(self.node_dict[self.run_node_name])
+        res_ratio = self.check_ratio_greater_num(start_time, self.run_node_name, 85, 600)
+        self.assertTrue(res_ratio, "水线未超过借用水线")
+
+        flag1 = self.check_numa_borrow_size(self.run_node_name, 2048, 120)
         self.assertTrue(flag1, "borrow mem failed")
 
         self.logStep("S2.创建C3，对C3加压")
@@ -117,3 +122,6 @@ class TestContainerMemBorrow012(KubernetesBaseCase):
         self.delete_pod_by_name('test-pod-01')
         self.delete_pod_by_name('test-pod-02')
         self.delete_pod_by_name('test-pod-03')
+
+        res_return = self.check_numa_mem_return(self.run_node_name)
+        self.assertTrue(res_return, "mem return failed")

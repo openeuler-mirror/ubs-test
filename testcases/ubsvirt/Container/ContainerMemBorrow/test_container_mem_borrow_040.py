@@ -107,6 +107,8 @@ class TestContainerMemBorrow040(KubernetesBaseCase):
 
         self.logStep("S4.在日志中查看借用失败标志")
         start_time = get_date_timestamp(self.node_dict[self.run_node_name])
+        res_ratio = self.check_ratio_greater_num(start_time, self.run_node_name, 85, 600)
+        self.assertTrue(res_ratio, "水线未超过借用水线")
         wait_time = 0
         no_borrow_flag = False
         while wait_time < 2:

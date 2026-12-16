@@ -1424,6 +1424,98 @@ class KubernetesBaseCase(UBSVirtBaseCase):
             time.sleep(10)
         return False
 
+    def get_matrix_controller_log_path(self) -> str:
+        """获取master节点kube-matrix-controller日志路径
+
+        通过kubectl动态获取master节点上kube-matrix-controller pod名称和UID，
+        拼接日志目录：/var/log/pods/kube-system_<pod名称>_<UID>/kube-matrix-controller/
+
+        返回值说明：
+            str: 日志目录路径
+        """
+        get_name_cmd = ("kubectl get pod -n kube-system -owide | grep kube-matrix-controller "
+                        "| grep master | head -n 1 | awk '{print $1}'")
+        matrix_controller_name = self.master.run({'command': [get_name_cmd], 'waitstr': '#'}).get('stdout')
+        matrix_controller_name = (matrix_controller_name or "").replace("root@#>", "").replace("\r\n", "").strip()
+        if not matrix_controller_name:
+            raise RuntimeError("can not get kube-matrix-controller pod name on master")
+
+        get_uid_cmd = f"kubectl get pod -n kube-system {matrix_controller_name} -o go-template='{{{{.metadata.uid}}}}'"
+        matrix_controller_uid = self.master.run({'command': [get_uid_cmd], 'waitstr': '#'}).get('stdout')
+        matrix_controller_uid = (matrix_controller_uid or "").replace("root@#>", "").replace("\r\n", "").strip()
+
+        log_path = f"/var/log/pods/kube-system_{matrix_controller_name}_{matrix_controller_uid}/kube-matrix-controller/"
+
+        path_exist = self.master.doesPathExist(log_path)
+        if not path_exist:
+            raise RuntimeError("can not get kube-matrix-controller log path")
+        return log_path
+
+    def check_ratio_greater_num(self, timestamp: int, node_name: str, ratio_num: float,
+                                timeout: int = 120) -> bool:
+        """检查kube-matrix-controller日志中指定节点水线(ratio)是否超过指定数值
+
+        在master节点上获取kube-matrix-controller容器日志(0.log)，按照
+        '<node_name>.*genActions start, ratio:'格式筛选指定节点(如worker1)的日志，
+        检查timestamp之后水线比值是否大于ratio_num。
+        日志格式参考：
+        2026-12-16T13:38:09.16456641+08:00 stdout F [2026-12-16T05:38:09Z][INFO][1][alarm_handler.go:95]Node worker1: genActions start, ratio: 4.54%, status: non-mem-operation, numaId: -1, pagesize:standardpages
+
+        参数说明：
+            timestamp: 起始时间戳（仅检查该时间之后的日志）
+            node_name: 节点名称（如worker1，用于筛选对应节点的日志）
+            ratio_num: 水线比值阈值（如85.0，检查ratio是否大于该值）
+            timeout: 超时时间（秒）
+
+        返回值说明：
+            bool: 水线比值是否超过指定数值
+        """
+        from datetime import datetime
+
+        start_time = time.time()
+        matrix_log = self.get_matrix_controller_log_path()
+        log_file = f"{matrix_log}0.log"
+        time_pattern = re.compile(r'(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?([+-]\d{2}:\d{2})?')
+        ratio_pattern = re.compile(r'ratio:\s*(\d+(?:\.\d+)?)\s*%')
+        numa_pattern = re.compile(r'numaId:\s*(-?\d+)')
+
+        while (time.time() - start_time) < timeout:
+            cmd = f"grep -a '{node_name}.*genActions start, ratio:' {log_file} | tail -n 20"
+            res = self.master.run({'command': [cmd], 'waitstr': '#'})
+            stdout = res.get("stdout")
+            if stdout:
+                lines = stdout.replace("root@#>", "").split('\n')
+                for line in lines:
+                    if node_name not in line or "genActions start" not in line:
+                        continue
+                    ratio_match = ratio_pattern.search(line)
+                    if not ratio_match:
+                        continue
+                    time_match = time_pattern.search(line)
+                    if not time_match:
+                        continue
+                    try:
+                        time_str = time_match.group(1)
+                        offset_str = time_match.group(2)
+                        if offset_str:
+                            log_time = datetime.strptime(
+                                time_str + offset_str.replace(":", ""), "%Y-%m-%dT%H:%M:%S%z")
+                        else:
+                            log_time = datetime.strptime(time_str, "%Y-%m-%dT%H:%M:%S")
+                    except ValueError:
+                        continue
+                    if log_time.timestamp() <= timestamp:
+                        continue
+                    ratio_value = float(ratio_match.group(1))
+                    numa_match = numa_pattern.search(line)
+                    numa_id = numa_match.group(1) if numa_match else "unknown"
+                    logger.info(f"节点{node_name}日志水线比值: {ratio_value}%, numaId: {numa_id}, 阈值: {ratio_num}%")
+                    if ratio_value > ratio_num:
+                        logger.info(f"节点{node_name}水线比值{ratio_value}%超过阈值{ratio_num}%, numaId: {numa_id}")
+                        return True
+            time.sleep(2)
+        return False
+
     def get_node_borrowing_numa(self, node_name: str) -> float:
         """获取节点借用的NUMA内存总量
 
