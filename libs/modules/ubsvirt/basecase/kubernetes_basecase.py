@@ -1188,53 +1188,68 @@ class KubernetesBaseCase(UBSVirtBaseCase):
                 self.change_hugepage(node_name, numa_name, 0)
                 time.sleep(2)
 
+    def wait_redis_server_ready(self, node_name: str, timeout: int = 60) -> None:
+        """等待节点上redis-server进程启动成功
+
+        轮询节点进程列表，解析出纯数字PID才认为redis-server启动成功。
+        注意：命令回显和提示符(root@#>)不是有效PID，不能作为启动成功依据。
+
+        参数说明：
+            node_name: 节点名称
+            timeout: 超时时间（秒）
+
+        异常：
+            RuntimeError: 超时仍未检测到redis-server进程
+        """
+        node = self.node_dict[node_name]
+        wait_time = 0
+        cmd = "ps axf | grep redis-server | grep -v grep | awk '{print $1}'"
+        while wait_time < timeout:
+            stdout = node.run({'command': [cmd], 'waitstr': '#'}).get("stdout") or ""
+            pid_lines = [line.strip() for line in stdout.replace("root@#>", "").split("\r\n")]
+            server_pid = next((line for line in pid_lines if line.isdigit()), "")
+            if server_pid:
+                logger.info(f"redis-server started on {node_name}, pid: {server_pid}")
+                return
+            wait_time = wait_time + 5
+            time.sleep(5)
+        raise RuntimeError("redis server create failed")
+
     def start_redis_server(self, node_name: str, pod_name: str = "pod-for-mem") -> None:
         """启动Redis服务器
 
+        使用nohup后台拉起kubectl exec，并重定向输出，避免临时SSH连接关闭时
+        kubectl被SIGHUP终止，导致pod内的redis-server被一并杀掉。
+
         参数说明：
             node_name: 节点名称
             pod_name: Pod名称
         """
-        node = self.node_dict[node_name]
-        server_cmd = f"kubectl exec -n kube-system {pod_name} -- /redis/redis-server /redis/redis.conf &"
+        server_cmd = (
+            f"nohup kubectl exec -n kube-system {pod_name} -- /redis/redis-server "
+            f"/redis/redis.conf > /dev/null 2>&1 &"
+        )
         ssh_node = get_new_sshconnect(self.master)
         ssh_node.run({'command': [server_cmd], 'waitstr': '#', 'timeout': 30, 'shnormal': True})
-        wait_time = 0
-        flag = False
-        cmd = "ps axf | grep redis-server | grep -v grep | awk '{print $1}'"
-        while wait_time < 60:
-            server_pid = node.run({'command': [cmd], 'waitstr': '#'}).get("stdout").split("\r\n")[0]
-            if server_pid:
-                flag = True
-                break
-            wait_time = wait_time + 5
-            time.sleep(5)
-        if not flag:
-            raise RuntimeError("redis server create failed")
+        self.wait_redis_server_ready(node_name)
 
     def start_redis_server_with_save(self, node_name: str, pod_name: str = "pod-for-mem") -> None:
-        """启动Redis服务器
+        """启动Redis服务器（不落盘）
+
+        使用nohup后台拉起kubectl exec，并重定向输出，避免临时SSH连接关闭时
+        kubectl被SIGHUP终止，导致pod内的redis-server被一并杀掉。
 
         参数说明：
             node_name: 节点名称
             pod_name: Pod名称
         """
-        node = self.node_dict[node_name]
-        server_cmd = f"kubectl exec -n kube-system {pod_name} -- /redis/redis-server /redis/redis.conf  --save \"\" &"
+        server_cmd = (
+            f"nohup kubectl exec -n kube-system {pod_name} -- /redis/redis-server "
+            f"/redis/redis.conf --save \"\" > /dev/null 2>&1 &"
+        )
         ssh_node = get_new_sshconnect(self.master)
         ssh_node.run({'command': [server_cmd], 'waitstr': '#', 'timeout': 30, 'shnormal': True})
-        wait_time = 0
-        flag = False
-        cmd = "ps axf | grep redis-server | grep -v grep | awk '{print $1}'"
-        while wait_time < 60:
-            server_pid = node.run({'command': [cmd], 'waitstr': '#'}).get("stdout").split("\r\n")[0]
-            if server_pid:
-                flag = True
-                break
-            wait_time = wait_time + 5
-            time.sleep(5)
-        if not flag:
-            raise RuntimeError("redis server create failed")
+        self.wait_redis_server_ready(node_name)
 
     def stress_redis(self, stress_type: str = "numa", pod_name: str = "pod-for-mem") -> None:
         """使用Redis进行压力测试
