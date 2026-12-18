@@ -295,8 +295,84 @@ class KubernetesBaseCase(UBSVirtBaseCase):
             return True
         return False
 
+    def get_gid_by_user(self, user: str, node_name: str = "master") -> str:
+        """获取节点上指定用户的主组GID
+
+        通过id -g命令从实际环境查询用户所属主组GID，结果在用例内缓存
+
+        参数说明：
+            user: 用户名（如ubsmd、matrixplugin）
+            node_name: 节点名称
+
+        返回值说明：
+            str: 用户主组GID
+
+        异常：
+            RuntimeError: 用户不存在或GID获取失败
+        """
+        gid_cache = getattr(self, "_user_gid_cache", None)
+        if gid_cache is None:
+            gid_cache = {}
+            self._user_gid_cache = gid_cache
+        cache_key = f"{node_name}:{user}"
+        if cache_key in gid_cache:
+            return gid_cache[cache_key]
+
+        node = self.node_dict[node_name]
+        res = node.run({'command': [f"id -g {user}"]})
+        stdout = res.get("stdout") or ""
+        gid = ""
+        for line in stdout.replace("root@#>", "").splitlines():
+            line = line.strip()
+            if line.isdigit():
+                gid = line
+                break
+        if not gid:
+            raise RuntimeError(f"获取用户 {user} 的GID失败，命令输出: "
+                               f"{stdout or res.get('stderr') or '无输出'}")
+
+        gid_cache[cache_key] = gid
+        logger.info(f"节点 {node_name} 上用户 {user} 的GID为 {gid}")
+        return gid
+
+    def update_pod_yaml_supplemental_groups(self, remote_file: str, node_name: str = "master") -> None:
+        """将pod yaml中supplementalGroups的GID占位符替换为实际环境的用户组GID
+
+        占位符说明：
+            UBSMD_GID: 替换为实际环境 id -g ubsmd 的值
+            MATRIXPLUGIN_GID: 替换为实际环境 id -g matrixplugin 的值
+
+        yaml文件中不存在占位符时不做任何处理
+
+        参数说明：
+            remote_file: 远端节点上的yaml文件路径
+            node_name: 节点名称
+        """
+        node = self.node_dict[node_name]
+
+        grep_res = node.run({'command': [f"grep -c -e UBSMD_GID -e MATRIXPLUGIN_GID {remote_file}"]})
+        grep_stdout = grep_res.get("stdout") or ""
+        has_placeholder = False
+        for line in grep_stdout.replace("root@#>", "").splitlines():
+            if line.strip().isdigit() and int(line.strip()) > 0:
+                has_placeholder = True
+                break
+        if not has_placeholder:
+            return
+
+        ubsmd_gid = self.get_gid_by_user("ubsmd", node_name)
+        matrixplugin_gid = self.get_gid_by_user("matrixplugin", node_name)
+        sed_cmd = (f"sed -i -e 's/UBSMD_GID/{ubsmd_gid}/g' "
+                   f"-e 's/MATRIXPLUGIN_GID/{matrixplugin_gid}/g' {remote_file}")
+        node.run({'command': [sed_cmd]})
+        logger.info(f"已将 {remote_file} 中supplementalGroups的GID占位符替换为实际环境值: "
+                    f"ubsmd={ubsmd_gid}, matrixplugin={matrixplugin_gid}")
+
     def create_pod_by_name(self, file_name: str) -> bool:
         """通过yaml文件名创建pod
+
+        创建pod前，将yaml中supplementalGroups的GID占位符替换为实际环境的用户组GID
+        （UBSMD_GID对应id -g ubsmd，MATRIXPLUGIN_GID对应id -g matrixplugin）
 
         参数说明：
             file_name: YAML文件名（位于/tmp/memborrow/）
@@ -304,7 +380,9 @@ class KubernetesBaseCase(UBSVirtBaseCase):
         返回值说明：
             bool: 是否成功
         """
-        res = self.master.run({'command': [f"kubectl apply -f /tmp/memborrow/{file_name}"]})
+        remote_file = f"/tmp/memborrow/{file_name}"
+        self.update_pod_yaml_supplemental_groups(remote_file)
+        res = self.master.run({'command': [f"kubectl apply -f {remote_file}"]})
         if "created" in res.get("stdout", "").split("root@#>")[0]:
             return True
         return False
