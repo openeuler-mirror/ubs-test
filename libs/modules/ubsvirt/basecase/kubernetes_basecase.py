@@ -1266,32 +1266,37 @@ class KubernetesBaseCase(UBSVirtBaseCase):
                 self.change_hugepage(node_name, numa_name, 0)
                 time.sleep(2)
 
-    def wait_redis_server_ready(self, node_name: str, timeout: int = 60) -> None:
-        """等待节点上redis-server进程启动成功
+    def wait_redis_server_ready(self, node_name: str, pod_name: str = "pod-for-mem", timeout: int = 60) -> None:
+        """等待Pod容器内redis-server进程启动成功
 
-        轮询节点进程列表，解析出纯数字PID才认为redis-server启动成功。
+        通过kubectl exec进入对应Pod容器查询进程列表，只以该容器内的redis-server
+        进程为准，避免同节点其他容器启动的redis-server进程造成误判。
+        轮询解析出纯数字PID才认为redis-server启动成功。
         注意：命令回显和提示符(root@#>)不是有效PID，不能作为启动成功依据。
 
         参数说明：
             node_name: 节点名称
+            pod_name: Pod名称
             timeout: 超时时间（秒）
 
         异常：
             RuntimeError: 超时仍未检测到redis-server进程
         """
-        node = self.node_dict[node_name]
         wait_time = 0
-        cmd = "ps axf | grep redis-server | grep -v grep | awk '{print $1}'"
+        cmd = (
+            f"kubectl exec -n kube-system {pod_name} -- ps axf | "
+            f"grep redis-server | grep -v grep | awk '{{print $1}}'"
+        )
         while wait_time < timeout:
-            stdout = node.run({'command': [cmd], 'waitstr': '#'}).get("stdout") or ""
+            stdout = self.master.run({'command': [cmd], 'waitstr': '#'}).get("stdout") or ""
             pid_lines = [line.strip() for line in stdout.replace("root@#>", "").split("\r\n")]
             server_pid = next((line for line in pid_lines if line.isdigit()), "")
             if server_pid:
-                logger.info(f"redis-server started on {node_name}, pid: {server_pid}")
+                logger.info(f"redis-server started in pod {pod_name} on {node_name}, pid: {server_pid}")
                 return
             wait_time = wait_time + 5
             time.sleep(5)
-        raise RuntimeError("redis server create failed")
+        raise RuntimeError(f"redis server create failed in pod {pod_name}")
 
     def start_redis_server(self, node_name: str, pod_name: str = "pod-for-mem") -> None:
         """启动Redis服务器
@@ -1309,7 +1314,7 @@ class KubernetesBaseCase(UBSVirtBaseCase):
         )
         ssh_node = get_new_sshconnect(self.master)
         ssh_node.run({'command': [server_cmd], 'waitstr': '#', 'timeout': 30, 'shnormal': True})
-        self.wait_redis_server_ready(node_name)
+        self.wait_redis_server_ready(node_name, pod_name)
 
     def start_redis_server_with_save(self, node_name: str, pod_name: str = "pod-for-mem") -> None:
         """启动Redis服务器（不落盘）
@@ -1327,7 +1332,7 @@ class KubernetesBaseCase(UBSVirtBaseCase):
         )
         ssh_node = get_new_sshconnect(self.master)
         ssh_node.run({'command': [server_cmd], 'waitstr': '#', 'timeout': 30, 'shnormal': True})
-        self.wait_redis_server_ready(node_name)
+        self.wait_redis_server_ready(node_name, pod_name)
 
     def stress_redis(self, stress_type: str = "numa", pod_name: str = "pod-for-mem") -> None:
         """使用Redis进行压力测试
@@ -1566,6 +1571,7 @@ class KubernetesBaseCase(UBSVirtBaseCase):
         from datetime import datetime
 
         start_time = time.time()
+        formatted_timestamp = datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M:%S")
         matrix_log = self.get_matrix_controller_log_path()
         log_file = f"{matrix_log}0.log"
         time_pattern = re.compile(r'(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?([+-]\d{2}:\d{2})?')
@@ -1603,9 +1609,11 @@ class KubernetesBaseCase(UBSVirtBaseCase):
                     numa_match = numa_pattern.search(line)
                     numa_id = numa_match.group(1) if numa_match else "unknown"
                     log_timestamp = time_str + (offset_str or "")
-                    logger.info(f"节点{node_name}日志水线比值: {ratio_value}%, 日志时间戳: {log_timestamp}, numaId: {numa_id}, 阈值: {ratio_num}%")
+                    logger.info(f"节点{node_name}入参时间点{formatted_timestamp}后的日志水线比值: {ratio_value}%, "
+                                f"日志时间戳: {log_timestamp}, numaId: {numa_id}, 阈值: {ratio_num}%")
                     if ratio_value > ratio_num:
-                        logger.info(f"节点{node_name}水线比值{ratio_value}%超过阈值{ratio_num}%, 日志时间戳: {log_timestamp}, numaId: {numa_id}")
+                        logger.info(f"节点{node_name}入参时间点{formatted_timestamp}后的日志水线比值{ratio_value}%"
+                                    f"超过阈值{ratio_num}%, 日志时间戳: {log_timestamp}, numaId: {numa_id}")
                         return True
             time.sleep(2)
         return False
