@@ -80,7 +80,7 @@ class TestContainerMemBorrow013(KubernetesBaseCase):
     @pytest.mark.case_info(level='P1', type='Functional')
     def test_container_mem_borrow_013(self):
         self.logStep("S1.登录C1，C2加压，使得内存超过第二水位线92%")
-        self.set_watermark(75, 80, 85)
+        self.set_watermark(70, 80, 85)
         self.start_redis_server_with_save(self.run_node_name, "test-pod-01")
         self.start_redis_server_with_save(self.run_node_name, "test-pod-02")
         start_time = get_date_timestamp(self.node_dict[self.run_node_name])

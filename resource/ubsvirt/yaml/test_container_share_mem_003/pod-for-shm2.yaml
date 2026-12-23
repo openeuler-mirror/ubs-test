@@ -7,9 +7,9 @@ spec:
   nodeName: worker1
   terminationGracePeriodSeconds: 5
   securityContext:
-    supplementalGroups:
-      - 1024
-      - 4177
+    supplementalGroups:  # UBSMD_GID/MATRIXPLUGIN_GID为GID占位符，创建pod时替换为实际环境 id -g ubsmd / id -g matrixplugin 的值
+      - UBSMD_GID
+      - MATRIXPLUGIN_GID
   hostPID: false  # 共享主机PID命名空间
   volumes:
     - name: ubsm-sdk
