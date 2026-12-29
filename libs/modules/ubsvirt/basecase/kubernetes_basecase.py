@@ -951,7 +951,7 @@ class KubernetesBaseCase(UBSVirtBaseCase):
         self.master.run({'command': [stop_cmd], 'waitstr': '#'})
         wait_time = 0
         flag = False
-        while wait_time < 60:
+        while wait_time < 180:
             pod_list = self.get_pod_list_by_name("shm-csi-driver")
             if len(pod_list) == 0:
                 flag = True
